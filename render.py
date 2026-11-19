@@ -9,7 +9,7 @@ from pico2d import pico2d as pico_canvas
 
 from combat import Pistol
 from floor_render import FloorRenderer
-from world import KeyPickup, World
+from world import AmmoPickup, Enemy, World
 from raycast import cast_wall
 
 
@@ -258,6 +258,7 @@ class FirstPersonRenderer:
         self.pistol_sheet = pico.load_image(str(PISTOL_SHEET_PATH))
         self._enemy_sheet = pico.load_image(str(ASSET_DIR / f"{ENEMY_SPRITE}_first_person.png"))
         self._key_sprite = create_key_sprite()
+        self._ammo_sprite = create_ammo_sprite()
         self._walk_phase = 0.0
         self._walk_amount = 0.0
 
@@ -311,7 +312,7 @@ class FirstPersonRenderer:
     def _draw_objects(self, world, facing_x, facing_y, focal_length, depths):
         player = world.player
         projected = []
-        for item in [*world.enemies, *world.keys]:
+        for item in [*world.enemies, *world.keys, *world.ammo_pickups]:
             dx, dy = item.x - player.x, item.y - player.y
             depth = dx * facing_x + dy * facing_y
             if depth > NEAR:
@@ -320,10 +321,18 @@ class FirstPersonRenderer:
 
         column_width = WIDTH // COLUMN_COUNT
         for depth, side, item in sorted(projected, key=lambda entry: entry[0], reverse=True):
-            is_key = isinstance(item, KeyPickup)
-            sheet = self._key_sprite if is_key else self._enemy_sheet
-            cell = sheet.w if is_key else FIRST_PERSON_ENEMY_CELL
-            world_size = 0.3 if is_key else 1.0
+            if isinstance(item, Enemy):
+                sheet = self._enemy_sheet
+                cell = FIRST_PERSON_ENEMY_CELL
+                world_size = 1.0
+                frame = item.sprite_frame
+                color = ENEMY_HIT_COLOR if item.hit_flash > 0 else (255, 255, 255)
+            else:
+                sheet = self._ammo_sprite if isinstance(item, AmmoPickup) else self._key_sprite
+                cell = sheet.w
+                world_size = 0.3
+                frame = 0
+                color = (255, 255, 255)
             center = WIDTH / 2 + focal_length * side / depth
             center_y = HEIGHT / 2 + focal_length * (world_size / 2 - 0.5) / depth
             size = max(1, round(focal_length * world_size / depth))
@@ -333,24 +342,27 @@ class FirstPersonRenderer:
             if left >= right:
                 continue
 
-            frame = 0 if is_key else (8 if item.hit_flash > 0 else 0)
             cell_left, cell_bottom = sheet_cell(sheet, frame, cell, cell)
             last_column = (right - 1) // column_width
             span_left = None
             # Draw contiguous visible columns in one clip, leaving wall-covered gaps.
-            for column in range(left // column_width, last_column + 2):
-                if column <= last_column and depth < depths[column]:
-                    if span_left is None:
-                        span_left = max(left, column * column_width)
-                elif span_left is not None:
-                    span_right = min(right, column * column_width)
-                    source_left = (span_left - sprite_left) * cell // size
-                    source_right = ceil((span_right - sprite_left) * cell / size)
-                    sheet.clip_draw(
-                        cell_left + source_left, cell_bottom, source_right - source_left, cell,
-                        (span_left + span_right) / 2, center_y, span_right - span_left, size,
-                    )
-                    span_left = None
+            sdl2.SDL_SetTextureColorMod(sheet.texture, *color)
+            try:
+                for column in range(left // column_width, last_column + 2):
+                    if column <= last_column and depth < depths[column]:
+                        if span_left is None:
+                            span_left = max(left, column * column_width)
+                    elif span_left is not None:
+                        span_right = min(right, column * column_width)
+                        source_left = (span_left - sprite_left) * cell // size
+                        source_right = ceil((span_right - sprite_left) * cell / size)
+                        sheet.clip_draw(
+                            cell_left + source_left, cell_bottom, source_right - source_left, cell,
+                            (span_left + span_right) / 2, center_y, span_right - span_left, size,
+                        )
+                        span_left = None
+            finally:
+                sdl2.SDL_SetTextureColorMod(sheet.texture, 255, 255, 255)
 
     def _draw_pistol(self, frame: int) -> None:
         center_x, center_y = WIDTH // 2, HEIGHT // 2
