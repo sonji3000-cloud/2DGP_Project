@@ -18,7 +18,7 @@ TEST_MAP = tuple(reversed((
 )))
 
 PLAYER_RADIUS = 0.2
-TARGET_RADIUS = 0.25
+ENEMY_RADIUS = 0.25
 
 
 @dataclass
@@ -45,11 +45,45 @@ class KeyPickup:
 
 
 @dataclass
-class Target:
+class AmmoPickup:
     x: float
     y: float
-    hits: int = 0
+    amount: int = 8
+
+
+@dataclass
+class Enemy:
+    x: float
+    y: float
+    health: int = 100
     hit_flash: float = 0.0
+    death_elapsed: float = 0.0
+
+    @property
+    def alive(self) -> bool:
+        return self.health > 0
+
+    @property
+    def sprite_frame(self) -> int:
+        if not self.alive:
+            return 9 + min(2, int(self.death_elapsed / 0.1))
+        return 8 if self.hit_flash > 0 else 0
+
+    def take_damage(self, damage: int) -> bool:
+        """Return True only when this hit kills the enemy."""
+        if not self.alive or damage <= 0:
+            return False
+        self.health = max(0, self.health - damage)
+        self.hit_flash = 0.22
+        if not self.alive:
+            self.death_elapsed = 0.0
+            return True
+        return False
+
+    def update(self, dt: float) -> None:
+        self.hit_flash = max(0.0, self.hit_flash - dt)
+        if not self.alive:
+            self.death_elapsed = min(0.2, self.death_elapsed + dt)
 
 
 @dataclass
@@ -65,10 +99,11 @@ class Bullet:
 class World:
     tiles: tuple[str, ...] = TEST_MAP
     player: Player = field(default_factory=Player)
-    targets: list[Target] = field(default_factory=lambda: [
-        Target(6.5, 4.5),
-        Target(8.5, 2.5),
+    enemies: list[Enemy] = field(default_factory=lambda: [
+        Enemy(6.5, 4.5),
+        Enemy(8.5, 2.5),
     ])
+    ammo_pickups: list[AmmoPickup] = field(default_factory=list)
     bullets: list[Bullet] = field(default_factory=list)
     doors: dict[tuple[int, int], Door] = field(init=False)
     keys: list[KeyPickup] = field(init=False)
@@ -101,6 +136,8 @@ class World:
 
     def update(self, dt: float) -> None:
         self.message_time = max(0.0, self.message_time - dt)
+        for enemy in self.enemies:
+            enemy.update(dt)
         remaining = []
         for key in self.keys:
             if hypot(key.x - self.player.x, key.y - self.player.y) <= 0.4:
@@ -109,6 +146,23 @@ class World:
             else:
                 remaining.append(key)
         self.keys[:] = remaining
+
+    def damage_enemy(self, enemy: Enemy, damage: int) -> None:
+        if enemy.take_damage(damage):
+            self.ammo_pickups.append(AmmoPickup(enemy.x, enemy.y))
+
+    def collect_ammo(self) -> int:
+        amount = 0
+        remaining = []
+        for pickup in self.ammo_pickups:
+            if hypot(pickup.x - self.player.x, pickup.y - self.player.y) <= 0.4:
+                amount += pickup.amount
+            else:
+                remaining.append(pickup)
+        self.ammo_pickups[:] = remaining
+        if amount:
+            self._show_message(f"PISTOL AMMO +{amount}")
+        return amount
 
     def open_door(self, x: int, y: int) -> None:
         door = self.doors.get((x, y))

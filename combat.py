@@ -3,10 +3,11 @@
 from math import cos, inf, sin, sqrt
 
 from raycast import cast_wall
-from world import TARGET_RADIUS, Bullet, Player, Target, World
+from world import ENEMY_RADIUS, Bullet, Enemy, Player, World
 
 
 class Pistol:
+    DAMAGE = 20
     MAGAZINE_SIZE = 8
     STARTING_RESERVE = 24
     FIRE_INTERVAL = 0.23
@@ -14,7 +15,6 @@ class Pistol:
     RELOAD_FRAME_ENDS = (0.090, 0.190, 0.300, 0.440, 0.570, 0.620, 0.670, 0.760, 0.880)
     BULLET_SPEED = 16.0
     BULLET_RANGE = 18.0
-    TARGET_FLASH_TIME = 0.22
 
     def __init__(self) -> None:
         self.rounds = self.MAGAZINE_SIZE
@@ -26,6 +26,9 @@ class Pistol:
     @property
     def reloading(self) -> bool:
         return self._reload_elapsed is not None
+
+    def add_ammo(self, amount: int) -> None:
+        self.reserve += amount
 
     @property
     def sprite_frame(self) -> int:
@@ -43,9 +46,6 @@ class Pistol:
     def update(self, world: World, fire_pressed: bool, dt: float, *, reload_pressed: bool = False) -> None:
         self.cooldown = max(0.0, self.cooldown - dt)
         self._time_since_shot += dt
-        for target in world.targets:
-            target.hit_flash = max(0.0, target.hit_flash - dt)
-
         world.bullets[:] = [
             bullet for bullet in world.bullets if self._advance(world, bullet, dt)
         ]
@@ -84,10 +84,9 @@ class Pistol:
         distance = min(self.BULLET_SPEED * dt, bullet.range_left)
         impact = self._first_impact(world, bullet, distance)
         if impact is not None:
-            _, target = impact
-            if target is not None:
-                target.hits += 1
-                target.hit_flash = self.TARGET_FLASH_TIME
+            _, enemy = impact
+            if enemy is not None:
+                world.damage_enemy(enemy, self.DAMAGE)
             return False
 
         bullet.x += bullet.dx * distance
@@ -96,24 +95,26 @@ class Pistol:
         return bullet.range_left > 0.0
 
     @classmethod
-    def _first_impact(cls, world: World, bullet: Bullet, distance: float) -> tuple[float, Target | None] | None:
+    def _first_impact(cls, world: World, bullet: Bullet, distance: float) -> tuple[float, Enemy | None] | None:
         wall = cast_wall(world, bullet.x, bullet.y, bullet.dx, bullet.dy, distance)
         first_distance = wall.distance if wall is not None else inf
-        first_target = None
-        for target in world.targets:
-            impact = cls._target_distance(bullet, target)
+        first_enemy = None
+        for enemy in world.enemies:
+            if not enemy.alive:
+                continue
+            impact = cls._enemy_distance(bullet, enemy)
             if impact is not None and impact <= distance and impact < first_distance:
-                first_target = target
+                first_enemy = enemy
                 first_distance = impact
 
-        if first_target is None and wall is None:
+        if first_enemy is None and wall is None:
             return None
-        return first_distance, first_target
+        return first_distance, first_enemy
 
     @staticmethod
-    def _target_distance(bullet: Bullet, target: Target) -> float | None:
-        dx, dy = target.x - bullet.x, target.y - bullet.y
-        radius_squared = TARGET_RADIUS ** 2
+    def _enemy_distance(bullet: Bullet, enemy: Enemy) -> float | None:
+        dx, dy = enemy.x - bullet.x, enemy.y - bullet.y
+        radius_squared = ENEMY_RADIUS ** 2
         if dx * dx + dy * dy <= radius_squared:
             return 0.0
 

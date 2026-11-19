@@ -25,9 +25,9 @@ NEAR = 0.01
 ASSET_DIR = Path(__file__).resolve().parent / "assets"
 TEXTURE_DIR = ASSET_DIR / "textures"
 FLOOR_TEXTURE_PATH = TEXTURE_DIR / "floor_stone_flags.png"
-TARGET_SPRITE = "enemy_wehrmacht_infantry_pistol"
-TARGET_HIT_FRAME = 8
-FIRST_PERSON_TARGET_CELL = 96
+ENEMY_SPRITE = "enemy_wehrmacht_infantry_pistol"
+ENEMY_HIT_COLOR = (255, 55, 55)
+FIRST_PERSON_ENEMY_CELL = 96
 PISTOL_SHEET_PATH = ASSET_DIR / "luger_p08_first_person.png"
 PISTOL_CELL_WIDTH = 160
 PISTOL_CELL_HEIGHT = 128
@@ -66,6 +66,34 @@ def create_key_sprite() -> pico.Image:
             sdl2.SDL_RenderDrawRect(renderer, rect)
         for rect in (sdl2.SDL_Rect(14, 13, 15, 4), sdl2.SDL_Rect(24, 16, 4, 6)):
             sdl2.SDL_RenderFillRect(renderer, rect)
+    finally:
+        sdl2.SDL_SetRenderTarget(renderer, previous)
+    sdl2.SDL_SetTextureBlendMode(texture, sdl2.SDL_BLENDMODE_BLEND)
+    return image
+
+
+def create_ammo_sprite() -> pico.Image:
+    renderer = pico_canvas.renderer
+    texture = sdl2.SDL_CreateTexture(renderer, sdl2.SDL_PIXELFORMAT_RGBA32,
+                                     sdl2.SDL_TEXTUREACCESS_TARGET, 32, 32)
+    if not texture:
+        raise OSError(sdl2.SDL_GetError().decode("utf-8", errors="replace"))
+    image = pico.Image(texture)
+    previous = sdl2.SDL_GetRenderTarget(renderer)
+    if sdl2.SDL_SetRenderTarget(renderer, texture) != 0:
+        raise OSError(sdl2.SDL_GetError().decode("utf-8", errors="replace"))
+    try:
+        sdl2.SDL_SetRenderDrawColor(renderer, 0, 0, 0, 0)
+        sdl2.SDL_RenderClear(renderer)
+        sdl2.SDL_SetRenderDrawColor(renderer, 42, 51, 35, 255)
+        sdl2.SDL_RenderFillRect(renderer, sdl2.SDL_Rect(3, 8, 26, 19))
+        sdl2.SDL_SetRenderDrawColor(renderer, 91, 116, 62, 255)
+        sdl2.SDL_RenderFillRect(renderer, sdl2.SDL_Rect(5, 10, 22, 15))
+        for x in (8, 14, 20):
+            sdl2.SDL_SetRenderDrawColor(renderer, *KEY_COLOR, 255)
+            sdl2.SDL_RenderFillRect(renderer, sdl2.SDL_Rect(x, 13, 4, 9))
+            sdl2.SDL_SetRenderDrawColor(renderer, 246, 221, 156, 255)
+            sdl2.SDL_RenderFillRect(renderer, sdl2.SDL_Rect(x + 1, 11, 2, 2))
     finally:
         sdl2.SDL_SetRenderTarget(renderer, previous)
     sdl2.SDL_SetTextureBlendMode(texture, sdl2.SDL_BLENDMODE_BLEND)
@@ -117,8 +145,9 @@ class TopDownRenderer:
         self._player_sheet = pico.load_image(str(ASSET_DIR / "luger_p08_top_down.png"))
         self._upper_sheet = pico.load_image(str(ASSET_DIR / "luger_p08_top_down_upper.png"))
         self._walk_sheet = pico.load_image(str(ASSET_DIR / "luger_p08_top_down_walk.png"))
-        self._target_sheet = pico.load_image(str(ASSET_DIR / f"{TARGET_SPRITE}_top_down.png"))
+        self._enemy_sheet = pico.load_image(str(ASSET_DIR / f"{ENEMY_SPRITE}_top_down.png"))
         self._key_sprite = create_key_sprite()
+        self._ammo_sprite = create_ammo_sprite()
         self._map_tiles: tuple[str, ...] | None = None
         self._map_texture: pico.Image | None = None
         self._walk_distance = 0.0
@@ -161,10 +190,18 @@ class TopDownRenderer:
             x, y = project(key.x, key.y)
             self._key_sprite.rotate_draw(rotation, x, y, scale * 0.6, scale * 0.6)
 
-        for target in world.targets:
-            x, y = project(target.x, target.y)
-            frame = TARGET_HIT_FRAME if target.hit_flash > 0 else 0
-            self._draw_frame(self._target_sheet, frame, x, y, pi + rotation, scale)
+        for enemy in world.enemies:
+            x, y = project(enemy.x, enemy.y)
+            color = ENEMY_HIT_COLOR if enemy.hit_flash > 0 else (255, 255, 255)
+            sdl2.SDL_SetTextureColorMod(self._enemy_sheet.texture, *color)
+            try:
+                self._draw_frame(self._enemy_sheet, enemy.sprite_frame, x, y, pi + rotation, scale)
+            finally:
+                sdl2.SDL_SetTextureColorMod(self._enemy_sheet.texture, 255, 255, 255)
+
+        for pickup in world.ammo_pickups:
+            x, y = project(pickup.x, pickup.y)
+            self._ammo_sprite.rotate_draw(rotation, x, y, scale * 0.5, scale * 0.5)
 
         laser_x, laser_y = project(*Pistol.aim_point(world))
         laser_x, laser_y = round(laser_x), round(laser_y)
@@ -219,7 +256,7 @@ class FirstPersonRenderer:
         self._wall_texture = pico.load_image(str(TEXTURE_DIR / "wall_stone_blocks.png"))
         self._floor = FloorRenderer(FLOOR_TEXTURE_PATH, WIDTH, HEIGHT, CAMERA_PLANE)
         self.pistol_sheet = pico.load_image(str(PISTOL_SHEET_PATH))
-        self._target_sheet = pico.load_image(str(ASSET_DIR / f"{TARGET_SPRITE}_first_person.png"))
+        self._enemy_sheet = pico.load_image(str(ASSET_DIR / f"{ENEMY_SPRITE}_first_person.png"))
         self._key_sprite = create_key_sprite()
         self._walk_phase = 0.0
         self._walk_amount = 0.0
@@ -274,7 +311,7 @@ class FirstPersonRenderer:
     def _draw_objects(self, world, facing_x, facing_y, focal_length, depths):
         player = world.player
         projected = []
-        for item in [*world.targets, *world.keys]:
+        for item in [*world.enemies, *world.keys]:
             dx, dy = item.x - player.x, item.y - player.y
             depth = dx * facing_x + dy * facing_y
             if depth > NEAR:
@@ -284,8 +321,8 @@ class FirstPersonRenderer:
         column_width = WIDTH // COLUMN_COUNT
         for depth, side, item in sorted(projected, key=lambda entry: entry[0], reverse=True):
             is_key = isinstance(item, KeyPickup)
-            sheet = self._key_sprite if is_key else self._target_sheet
-            cell = sheet.w if is_key else FIRST_PERSON_TARGET_CELL
+            sheet = self._key_sprite if is_key else self._enemy_sheet
+            cell = sheet.w if is_key else FIRST_PERSON_ENEMY_CELL
             world_size = 0.3 if is_key else 1.0
             center = WIDTH / 2 + focal_length * side / depth
             center_y = HEIGHT / 2 + focal_length * (world_size / 2 - 0.5) / depth
@@ -296,7 +333,7 @@ class FirstPersonRenderer:
             if left >= right:
                 continue
 
-            frame = 0 if is_key else (TARGET_HIT_FRAME if item.hit_flash > 0 else 0)
+            frame = 0 if is_key else (8 if item.hit_flash > 0 else 0)
             cell_left, cell_bottom = sheet_cell(sheet, frame, cell, cell)
             last_column = (right - 1) // column_width
             span_left = None

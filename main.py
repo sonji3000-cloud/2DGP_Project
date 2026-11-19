@@ -80,6 +80,7 @@ class Game:
                 previous_x, previous_y = player.x, player.y
                 self.update_player(dt)
                 self.world.update(dt)
+                self.pistol.add_ammo(self.world.collect_ammo())
                 if pico.SDLK_f in pressed:
                     hit = cast_wall(self.world, player.x, player.y,
                                     cos(player.angle), sin(player.angle), 1.35)
