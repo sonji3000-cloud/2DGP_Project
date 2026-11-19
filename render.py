@@ -9,7 +9,7 @@ from pico2d import pico2d as pico_canvas
 
 from combat import Pistol
 from floor_render import FloorRenderer
-from world import World
+from world import KeyPickup, World
 from raycast import cast_wall
 
 
@@ -220,6 +220,7 @@ class FirstPersonRenderer:
         self._floor = FloorRenderer(FLOOR_TEXTURE_PATH, WIDTH, HEIGHT, CAMERA_PLANE)
         self.pistol_sheet = pico.load_image(str(PISTOL_SHEET_PATH))
         self._target_sheet = pico.load_image(str(ASSET_DIR / f"{TARGET_SPRITE}_first_person.png"))
+        self._key_sprite = create_key_sprite()
         self._walk_phase = 0.0
         self._walk_amount = 0.0
 
@@ -252,7 +253,8 @@ class FirstPersonRenderer:
             brightness = max(0.26, 1.0 / (1 + hit.distance * 0.15))
             if not hit.vertical:
                 brightness *= 0.76
-            shade = round(255 * brightness)
+            color = DOOR_COLOR if (hit.tile_x, hit.tile_y) in world.doors else (255, 255, 255)
+            shade = tuple(round(channel * brightness) for channel in color)
             along_wall = (player.y + ray_y * hit.distance if hit.vertical
                           else player.x + ray_x * hit.distance)
             wall = self._wall_texture
@@ -262,36 +264,40 @@ class FirstPersonRenderer:
 
             left = column * WIDTH // COLUMN_COUNT
             right = (column + 1) * WIDTH // COLUMN_COUNT
-            sdl2.SDL_SetTextureColorMod(wall.texture, shade, shade, shade)
+            sdl2.SDL_SetTextureColorMod(wall.texture, *shade)
             wall.clip_draw(tex_x, 0, 1, wall.h, (left + right) / 2,
                            horizon, right - left, wall_height)
 
-        self._draw_targets(world, facing_x, facing_y, focal_length, depths)
+        self._draw_objects(world, facing_x, facing_y, focal_length, depths)
         self._draw_pistol(pistol_frame)
 
-    def _draw_targets(self, world, facing_x, facing_y, focal_length, depths):
+    def _draw_objects(self, world, facing_x, facing_y, focal_length, depths):
         player = world.player
         projected = []
-        for target in world.targets:
-            dx, dy = target.x - player.x, target.y - player.y
+        for item in [*world.targets, *world.keys]:
+            dx, dy = item.x - player.x, item.y - player.y
             depth = dx * facing_x + dy * facing_y
             if depth > NEAR:
                 side = dx * facing_y - dy * facing_x
-                projected.append((depth, side, target))
+                projected.append((depth, side, item))
 
         column_width = WIDTH // COLUMN_COUNT
-        cell = FIRST_PERSON_TARGET_CELL
-        for depth, side, target in sorted(projected, key=lambda item: item[0], reverse=True):
+        for depth, side, item in sorted(projected, key=lambda entry: entry[0], reverse=True):
+            is_key = isinstance(item, KeyPickup)
+            sheet = self._key_sprite if is_key else self._target_sheet
+            cell = sheet.w if is_key else FIRST_PERSON_TARGET_CELL
+            world_size = 0.3 if is_key else 1.0
             center = WIDTH / 2 + focal_length * side / depth
-            size = max(1, round(focal_length / depth))
+            center_y = HEIGHT / 2 + focal_length * (world_size / 2 - 0.5) / depth
+            size = max(1, round(focal_length * world_size / depth))
             sprite_left = round(center - size / 2)
             left = max(0, sprite_left)
             right = min(WIDTH, sprite_left + size)
             if left >= right:
                 continue
 
-            frame = TARGET_HIT_FRAME if target.hit_flash > 0 else 0
-            cell_left, cell_bottom = sheet_cell(self._target_sheet, frame, cell, cell)
+            frame = 0 if is_key else (TARGET_HIT_FRAME if item.hit_flash > 0 else 0)
+            cell_left, cell_bottom = sheet_cell(sheet, frame, cell, cell)
             last_column = (right - 1) // column_width
             span_left = None
             # Draw contiguous visible columns in one clip, leaving wall-covered gaps.
@@ -303,9 +309,9 @@ class FirstPersonRenderer:
                     span_right = min(right, column * column_width)
                     source_left = (span_left - sprite_left) * cell // size
                     source_right = ceil((span_right - sprite_left) * cell / size)
-                    self._target_sheet.clip_draw(
+                    sheet.clip_draw(
                         cell_left + source_left, cell_bottom, source_right - source_left, cell,
-                        (span_left + span_right) / 2, HEIGHT // 2, span_right - span_left, size,
+                        (span_left + span_right) / 2, center_y, span_right - span_left, size,
                     )
                     span_left = None
 
