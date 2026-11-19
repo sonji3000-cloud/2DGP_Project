@@ -10,6 +10,8 @@ from world import World
 class WallHit:
     distance: float
     vertical: bool
+    tile_x: int
+    tile_y: int
 
 
 def cast_wall(world: World, x: float, y: float, dx: float, dy: float,
@@ -20,7 +22,7 @@ def cast_wall(world: World, x: float, y: float, dx: float, dy: float,
 
     tile_x, tile_y = floor(x), floor(y)
     if world.blocks_tile(tile_x, tile_y):
-        return WallHit(0.0, True)
+        return WallHit(0.0, True, tile_x, tile_y)
 
     step_x = 1 if dx > 0 else -1
     step_y = 1 if dy > 0 else -1
@@ -34,9 +36,9 @@ def cast_wall(world: World, x: float, y: float, dx: float, dy: float,
             distance = next_x
             # A ray through a corner also touches the two neighboring tiles.
             if world.blocks_tile(tile_x + step_x, tile_y):
-                return WallHit(distance, True)
+                return WallHit(distance, True, tile_x + step_x, tile_y)
             if world.blocks_tile(tile_x, tile_y + step_y):
-                return WallHit(distance, False)
+                return WallHit(distance, False, tile_x, tile_y + step_y)
             tile_x += step_x
             tile_y += step_y
             next_x += delta_x
@@ -54,5 +56,5 @@ def cast_wall(world: World, x: float, y: float, dx: float, dy: float,
             vertical = False
 
         if world.blocks_tile(tile_x, tile_y):
-            return WallHit(distance, vertical)
+            return WallHit(distance, vertical, tile_x, tile_y)
     return None

@@ -44,6 +44,32 @@ TOP_DOWN_WALK_FRAMES = 6
 TOP_DOWN_WALK_CYCLE_DISTANCE = 2.1  # World units per walk cycle.
 TOP_DOWN_LASER = (207, 58, 49)
 TOP_DOWN_LASER_DOT = (255, 108, 91)
+KEY_COLOR = (235, 188, 71)
+DOOR_COLOR = (173, 120, 57)
+
+
+def create_key_sprite() -> pico.Image:
+    renderer = pico_canvas.renderer
+    texture = sdl2.SDL_CreateTexture(renderer, sdl2.SDL_PIXELFORMAT_RGBA32,
+                                     sdl2.SDL_TEXTUREACCESS_TARGET, 32, 32)
+    if not texture:
+        raise OSError(sdl2.SDL_GetError().decode("utf-8", errors="replace"))
+    image = pico.Image(texture)
+    previous = sdl2.SDL_GetRenderTarget(renderer)
+    if sdl2.SDL_SetRenderTarget(renderer, texture) != 0:
+        raise OSError(sdl2.SDL_GetError().decode("utf-8", errors="replace"))
+    try:
+        sdl2.SDL_SetRenderDrawColor(renderer, 0, 0, 0, 0)
+        sdl2.SDL_RenderClear(renderer)
+        sdl2.SDL_SetRenderDrawColor(renderer, *KEY_COLOR, 255)
+        for rect in (sdl2.SDL_Rect(3, 9, 12, 12), sdl2.SDL_Rect(4, 10, 10, 10)):
+            sdl2.SDL_RenderDrawRect(renderer, rect)
+        for rect in (sdl2.SDL_Rect(14, 13, 15, 4), sdl2.SDL_Rect(24, 16, 4, 6)):
+            sdl2.SDL_RenderFillRect(renderer, rect)
+    finally:
+        sdl2.SDL_SetRenderTarget(renderer, previous)
+    sdl2.SDL_SetTextureBlendMode(texture, sdl2.SDL_BLENDMODE_BLEND)
+    return image
 
 
 def fill_rect(x1, y1, x2, y2, color):
@@ -75,6 +101,14 @@ class AmmoHud:
             color = SHOT
         self._font.draw(24, 29, label, color)
 
+    def draw_interactions(self, world: World) -> None:
+        fill_rect(12, HEIGHT - 46, 548, HEIGHT - 12, BACKGROUND)
+        key_state = "YES" if "brass" in world.player.keys else "NO"
+        self._font.draw(24, HEIGHT - 29, f"BRASS KEY {key_state}    [F] OPEN DOOR", KEY_COLOR)
+        if world.message_time > 0:
+            fill_rect(12, HEIGHT - 82, 548, HEIGHT - 48, BACKGROUND)
+            self._font.draw(24, HEIGHT - 65, world.message, SIGHT)
+
 
 class TopDownRenderer:
     def __init__(self) -> None:
@@ -84,6 +118,7 @@ class TopDownRenderer:
         self._upper_sheet = pico.load_image(str(ASSET_DIR / "luger_p08_top_down_upper.png"))
         self._walk_sheet = pico.load_image(str(ASSET_DIR / "luger_p08_top_down_walk.png"))
         self._target_sheet = pico.load_image(str(ASSET_DIR / f"{TARGET_SPRITE}_top_down.png"))
+        self._key_sprite = create_key_sprite()
         self._map_tiles: tuple[str, ...] | None = None
         self._map_texture: pico.Image | None = None
         self._walk_distance = 0.0
@@ -114,6 +149,17 @@ class TopDownRenderer:
             self._cache_map(world, scale)
         map_x, map_y = project(world.width / 2, world.height / 2)
         self._map_texture.rotate_draw(rotation, map_x, map_y)
+
+        for door in world.doors.values():
+            if not door.is_open:
+                x, y = project(door.x + 0.5, door.y + 0.5)
+                sdl2.SDL_SetTextureColorMod(self._wall_texture.texture, *DOOR_COLOR)
+                self._wall_texture.rotate_draw(rotation, x, y, scale, scale)
+                sdl2.SDL_SetTextureColorMod(self._wall_texture.texture, 255, 255, 255)
+
+        for key in world.keys:
+            x, y = project(key.x, key.y)
+            self._key_sprite.rotate_draw(rotation, x, y, scale * 0.6, scale * 0.6)
 
         for target in world.targets:
             x, y = project(target.x, target.y)

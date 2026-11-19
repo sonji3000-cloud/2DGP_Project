@@ -6,6 +6,7 @@ from time import perf_counter
 import pico2d as pico
 
 from combat import Pistol
+from raycast import cast_wall
 from render import HEIGHT, WIDTH, AmmoHud, FirstPersonRenderer, TopDownRenderer
 from world import World
 
@@ -78,6 +79,12 @@ class Game:
                 player = self.world.player
                 previous_x, previous_y = player.x, player.y
                 self.update_player(dt)
+                self.world.update(dt)
+                if pico.SDLK_f in pressed:
+                    hit = cast_wall(self.world, player.x, player.y,
+                                    cos(player.angle), sin(player.angle), 1.35)
+                    if hit is not None:
+                        self.world.open_door(hit.tile_x, hit.tile_y)
                 dx, dy = player.x - previous_x, player.y - previous_y
                 top_down_renderer.update_walk(dx, dy)
                 first_person_renderer.update_walk(hypot(dx, dy) if self.first_person else 0.0, dt)
@@ -91,6 +98,7 @@ class Game:
                 else:
                     top_down_renderer.draw(self.world, frame)
                 ammo_hud.draw(self.pistol)
+                ammo_hud.draw_interactions(self.world)
                 pico.update_canvas()
         finally:
             # Release sprite textures before Pico2d destroys its renderer.
