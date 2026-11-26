@@ -9,7 +9,7 @@ from pico2d import pico2d as pico_canvas
 
 from combat import Pistol
 from floor_render import FloorRenderer
-from world import AmmoPickup, Enemy, World
+from world import AmmoPickup, Bullet, Enemy, World
 from raycast import cast_wall
 
 
@@ -17,6 +17,7 @@ WIDTH, HEIGHT = 960, 576
 BACKGROUND = (23, 25, 26)
 SHOT = (255, 217, 127)
 ENEMY_SHOT = (110, 218, 255)
+ENEMY_SHOT_HEIGHT = 0.58  # World height above the floor.
 CEILING = (34, 36, 39)
 SIGHT = (232, 225, 209)
 COLUMN_COUNT = 160
@@ -317,7 +318,7 @@ class FirstPersonRenderer:
     def _draw_objects(self, world, facing_x, facing_y, focal_length, depths):
         player = world.player
         projected = []
-        for item in [*world.enemies, *world.keys, *world.ammo_pickups]:
+        for item in [*world.enemies, *world.keys, *world.ammo_pickups, *world.enemy_bullets]:
             dx, dy = item.x - player.x, item.y - player.y
             depth = dx * facing_x + dy * facing_y
             if depth > NEAR:
@@ -326,6 +327,10 @@ class FirstPersonRenderer:
 
         column_width = WIDTH // COLUMN_COUNT
         for depth, side, item in sorted(projected, key=lambda entry: entry[0], reverse=True):
+            center = WIDTH / 2 + focal_length * side / depth
+            if isinstance(item, Bullet):
+                self._draw_enemy_bullet(center, depth, focal_length, depths)
+                continue
             if isinstance(item, Enemy):
                 sheet = self._enemy_sheet
                 cell = FIRST_PERSON_ENEMY_CELL
@@ -338,7 +343,6 @@ class FirstPersonRenderer:
                 world_size = 0.3
                 frame = 0
                 color = (255, 255, 255)
-            center = WIDTH / 2 + focal_length * side / depth
             center_y = HEIGHT / 2 + focal_length * (world_size / 2 - 0.5) / depth
             size = max(1, round(focal_length * world_size / depth))
             sprite_left = round(center - size / 2)
@@ -368,6 +372,23 @@ class FirstPersonRenderer:
                         span_left = None
             finally:
                 sdl2.SDL_SetTextureColorMod(sheet.texture, 255, 255, 255)
+
+    @staticmethod
+    def _draw_enemy_bullet(center, depth, focal_length, depths) -> None:
+        center_y = round(HEIGHT / 2 + focal_length * (ENEMY_SHOT_HEIGHT - 0.5) / depth)
+        radius = max(2, min(8, round(focal_length * 0.015 / depth)))
+        x = round(center)
+        left, right = max(0, x - radius), min(WIDTH, x + radius + 1)
+        bottom, top = max(0, center_y - radius), min(HEIGHT - 1, center_y + radius)
+        if left >= right or bottom > top:
+            return
+
+        column_width = WIDTH // COLUMN_COUNT
+        for column in range(left // column_width, (right - 1) // column_width + 1):
+            if depth < depths[column]:
+                span_left = max(left, column * column_width)
+                span_right = min(right, (column + 1) * column_width) - 1
+                fill_rect(span_left, bottom, span_right, top, ENEMY_SHOT)
 
     def _draw_pistol(self, frame: int) -> None:
         center_x, center_y = WIDTH // 2, HEIGHT // 2
