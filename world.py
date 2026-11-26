@@ -56,6 +56,8 @@ class Enemy:
     AIM_TIME = 0.18
     MUZZLE_FLASH_END = 0.24
     ATTACK_END = 0.40
+    CHASE_SPEED = 1.8
+    WALK_FRAME_DISTANCE = CHASE_SPEED * 0.12
 
     x: float
     y: float
@@ -65,6 +67,7 @@ class Enemy:
     angle: float = pi
     attack_elapsed: float | None = None
     attack_cooldown: float = 0.0
+    walk_distance: float | None = None
 
     @property
     def alive(self) -> bool:
@@ -77,7 +80,9 @@ class Enemy:
         if self.hit_flash > 0:
             return 8
         if self.attack_elapsed is None:
-            return 0
+            if self.walk_distance is None:
+                return 0
+            return 1 + int(self.walk_distance / self.WALK_FRAME_DISTANCE) % 4
         if self.attack_elapsed < self.AIM_TIME:
             return 5
         if self.attack_elapsed < self.MUZZLE_FLASH_END:
@@ -200,24 +205,29 @@ class World:
         self.message = message
         self.message_time = 2.0
 
-    def _can_stand(self, x: float, y: float) -> bool:
-        for tile_y in range(floor(y - PLAYER_RADIUS), floor(y + PLAYER_RADIUS) + 1):
-            for tile_x in range(floor(x - PLAYER_RADIUS), floor(x + PLAYER_RADIUS) + 1):
+    def _can_stand(self, x: float, y: float, radius: float) -> bool:
+        for tile_y in range(floor(y - radius), floor(y + radius) + 1):
+            for tile_x in range(floor(x - radius), floor(x + radius) + 1):
                 if not self.blocks_tile(tile_x, tile_y):
                     continue
                 nearest_x = max(tile_x, min(x, tile_x + 1))
                 nearest_y = max(tile_y, min(y, tile_y + 1))
-                if (x - nearest_x) ** 2 + (y - nearest_y) ** 2 < PLAYER_RADIUS ** 2:
+                if (x - nearest_x) ** 2 + (y - nearest_y) ** 2 < radius ** 2:
                     return False
         return True
 
     def move_player(self, dx: float, dy: float) -> None:
+        self._move_actor(self.player, dx, dy, PLAYER_RADIUS)
+
+    def move_enemy(self, enemy: Enemy, dx: float, dy: float) -> None:
+        self._move_actor(enemy, dx, dy, ENEMY_RADIUS)
+
+    def _move_actor(self, actor: Player | Enemy, dx: float, dy: float, radius: float) -> None:
         """Move in small steps and let an unblocked axis slide along walls."""
-        steps = max(1, ceil(max(abs(dx), abs(dy)) / (PLAYER_RADIUS / 2)))
+        steps = max(1, ceil(max(abs(dx), abs(dy)) / (radius / 2)))
         step_x, step_y = dx / steps, dy / steps
         for _ in range(steps):
-            x, y = self.player.x, self.player.y
-            if step_x and self._can_stand(x + step_x, y):
-                self.player.x += step_x
-            if step_y and self._can_stand(self.player.x, y + step_y):
-                self.player.y += step_y
+            if step_x and self._can_stand(actor.x + step_x, actor.y, radius):
+                actor.x += step_x
+            if step_y and self._can_stand(actor.x, actor.y + step_y, radius):
+                actor.y += step_y

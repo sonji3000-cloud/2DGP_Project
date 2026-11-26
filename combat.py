@@ -131,24 +131,27 @@ class Pistol:
 
 class EnemyCombat:
     RANGE = 6.0
+    AIM_RANGE = 3.0
     BULLET_SPEED = 8.0
     REATTACK_DELAY = 1.4
 
     def update(self, world: World, dt: float) -> int:
-        """Advance attacks and return the number of new hits on the player."""
+        """Advance pursuit and attacks, returning the number of new player hits."""
         hits = 0
         remaining = []
         for bullet in world.enemy_bullets:
             hits += self._advance(world, bullet, dt, remaining)
         for enemy in world.enemies:
-            shot = self._update_attack(world, enemy, dt)
+            shot = self._update_enemy(world, enemy, dt)
             if shot is not None:
                 bullet, flight_time = shot
                 hits += self._advance(world, bullet, flight_time, remaining)
         world.enemy_bullets[:] = remaining
         return hits
 
-    def _update_attack(self, world: World, enemy: Enemy, dt: float) -> tuple[Bullet, float] | None:
+    def _update_enemy(self, world: World, enemy: Enemy, dt: float) -> tuple[Bullet, float] | None:
+        previous_walk = enemy.walk_distance
+        enemy.walk_distance = None
         if not enemy.alive:
             return None
 
@@ -158,15 +161,29 @@ class EnemyCombat:
             elapsed += dt
             enemy.attack_elapsed = elapsed if elapsed < enemy.ATTACK_END else None
             return None
-        if enemy.hit_flash > 0 or enemy.attack_cooldown > 0:
+        if enemy.hit_flash > 0:
             return None
 
-        direction = self._aim_direction(world, enemy)
-        if direction is None:
+        sight = self._sight_to_player(world, enemy)
+        if sight is None:
             enemy.attack_elapsed = None
             return None
-        dx, dy = direction
+        dx, dy, distance = sight
         enemy.angle = atan2(dy, dx)
+        if distance > self.AIM_RANGE + 1e-6:
+            enemy.attack_elapsed = None
+            step = min(distance - self.AIM_RANGE, enemy.CHASE_SPEED * dt)
+            x, y = enemy.x, enemy.y
+            world.move_enemy(enemy, dx * step, dy * step)
+            moved_x, moved_y = enemy.x - x, enemy.y - y
+            traveled = hypot(moved_x, moved_y)
+            if traveled > 1e-6:
+                enemy.angle = atan2(moved_y, moved_x)
+                cycle = 4 * enemy.WALK_FRAME_DISTANCE
+                enemy.walk_distance = ((previous_walk or 0.0) + traveled) % cycle
+            return None
+        if enemy.attack_cooldown > 0:
+            return None
         if elapsed is None:
             enemy.attack_elapsed = 0.0
             return None
@@ -181,7 +198,7 @@ class EnemyCombat:
         enemy.attack_cooldown = max(0.0, self.REATTACK_DELAY - flight_time)
         return Bullet(enemy.x, enemy.y, dx, dy, self.RANGE), flight_time
 
-    def _aim_direction(self, world: World, enemy: Enemy) -> tuple[float, float] | None:
+    def _sight_to_player(self, world: World, enemy: Enemy) -> tuple[float, float, float] | None:
         dx, dy = world.player.x - enemy.x, world.player.y - enemy.y
         distance = hypot(dx, dy)
         if distance > self.RANGE:
@@ -192,7 +209,7 @@ class EnemyCombat:
             dx, dy = cos(enemy.angle), sin(enemy.angle)
         if cast_wall(world, enemy.x, enemy.y, dx, dy, distance) is not None:
             return None
-        return dx, dy
+        return dx, dy, distance
 
     def _advance(self, world: World, bullet: Bullet, dt: float, remaining: list[Bullet]) -> int:
         distance = min(self.BULLET_SPEED * dt, bullet.range_left)

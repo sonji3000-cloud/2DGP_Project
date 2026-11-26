@@ -1,4 +1,4 @@
-"""Regression tests for attack timing and enemy bullet collisions."""
+"""Regression tests for pursuit, attack timing, and enemy bullet collisions."""
 
 import unittest
 from math import pi
@@ -15,7 +15,7 @@ class EnemyAttackTests(unittest.TestCase):
     def make_world(self, row="#........#"):
         return World(
             tiles=("##########", row, "#........#", "##########"),
-            player=Player(1.5, 1.5),
+            player=Player(2.5, 1.5),
             enemies=[self.enemy],
         )
 
@@ -58,7 +58,7 @@ class EnemyAttackTests(unittest.TestCase):
         self.assertEqual(self.enemy.sprite_frame, 0)
         self.assertFalse(world.enemy_bullets)
 
-        self.enemy.x = 8.5
+        self.enemy.x = 8.75
         world.open_door(4, 1)
         self.combat.update(world, 0.2)
         self.assertEqual(self.enemy.sprite_frame, 0)
@@ -108,6 +108,73 @@ class EnemyAttackTests(unittest.TestCase):
         world.enemy_bullets.append(Bullet(5.5, 1.5, -1, 0, 6))
         self.assertEqual(self.combat.update(world, 0.7), 0)
         self.assertFalse(world.enemy_bullets)
+
+    def test_visible_enemy_walks_then_stops_to_aim(self):
+        world = World()
+        enemy = world.enemies[0]
+        self.combat.update(world, 0.05)
+        self.assertAlmostEqual(enemy.x, 6.41)
+        self.assertEqual(enemy.sprite_frame, 1)
+        self.combat.update(world, 0.10)
+        self.assertEqual(enemy.sprite_frame, 2)
+
+        for _ in range(15):
+            self.combat.update(world, 0.05)
+            if enemy.aiming:
+                break
+        self.assertEqual(enemy.sprite_frame, 5)
+        self.assertAlmostEqual(enemy.x, world.player.x + 3)
+        self.combat.update(world, 0.18)
+        self.assertEqual(enemy.sprite_frame, 6)
+        self.assertAlmostEqual(enemy.x, world.player.x + 3)
+        self.assertEqual(len(world.enemy_bullets), 1)
+
+    def test_chase_requires_clear_sight_and_stops_when_player_hides(self):
+        world = World(
+            tiles=("##########", "#...D....#", "#..#.....#", "##########"),
+            player=Player(1.5, 1.5), enemies=[self.enemy],
+        )
+        self.combat.update(world, 0.05)
+        self.assertEqual(self.enemy.x, 5.5)
+        self.assertEqual(self.enemy.sprite_frame, 0)
+
+        world.player.keys.add("brass")
+        world.open_door(4, 1)
+        self.combat.update(world, 0.05)
+        self.assertLess(self.enemy.x, 5.5)
+        position = (self.enemy.x, self.enemy.y)
+        world.player.y = 2.5
+        self.combat.update(world, 0.05)
+        self.assertEqual((self.enemy.x, self.enemy.y), position)
+        self.assertEqual(self.enemy.sprite_frame, 0)
+
+    def test_enemy_motion_respects_door_collision_radius(self):
+        world = self.make_world("#...D....#")
+        world.move_enemy(self.enemy, -2, 0)
+        self.assertAlmostEqual(self.enemy.x, 5.25)
+        world.player.keys.add("brass")
+        world.open_door(4, 1)
+        world.move_enemy(self.enemy, -2, 0)
+        self.assertAlmostEqual(self.enemy.x, 3.25)
+
+    def test_damage_interrupts_chase_and_death_ends_it(self):
+        world = World()
+        enemy = world.enemies[0]
+        self.combat.update(world, 0.05)
+        world.damage_enemy(enemy, 20)
+        position = enemy.x
+        self.combat.update(world, 0.05)
+        self.assertEqual(enemy.x, position)
+        self.assertEqual(enemy.sprite_frame, 8)
+
+        world.update(0.23)
+        self.combat.update(world, 0.05)
+        self.assertLess(enemy.x, position)
+        world.damage_enemy(enemy, 80)
+        position = enemy.x
+        self.combat.update(world, 0.05)
+        self.assertEqual(enemy.x, position)
+        self.assertEqual(enemy.sprite_frame, 9)
 
 
 if __name__ == "__main__":
