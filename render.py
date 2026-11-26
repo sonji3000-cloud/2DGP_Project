@@ -16,6 +16,7 @@ from raycast import cast_wall
 WIDTH, HEIGHT = 960, 576
 BACKGROUND = (23, 25, 26)
 SHOT = (255, 217, 127)
+ENEMY_SHOT = (110, 218, 255)
 CEILING = (34, 36, 39)
 SIGHT = (232, 225, 209)
 COLUMN_COUNT = 160
@@ -195,7 +196,7 @@ class TopDownRenderer:
             color = ENEMY_HIT_COLOR if enemy.hit_flash > 0 else (255, 255, 255)
             sdl2.SDL_SetTextureColorMod(self._enemy_sheet.texture, *color)
             try:
-                self._draw_frame(self._enemy_sheet, enemy.sprite_frame, x, y, pi + rotation, scale)
+                self._draw_frame(self._enemy_sheet, enemy.sprite_frame, x, y, enemy.angle + rotation, scale)
             finally:
                 sdl2.SDL_SetTextureColorMod(self._enemy_sheet.texture, 255, 255, 255)
 
@@ -211,6 +212,10 @@ class TopDownRenderer:
         for bullet in world.bullets:
             x, y = project(bullet.x, bullet.y)
             fill_rect(x - 2, y - 2, x + 2, y + 2, SHOT)
+
+        for bullet in world.enemy_bullets:
+            x, y = project(bullet.x, bullet.y)
+            fill_rect(x - 2, y - 2, x + 2, y + 2, ENEMY_SHOT)
 
         if self._walking:
             walk_frame = int(TOP_DOWN_WALK_FRAMES * self._walk_distance / TOP_DOWN_WALK_CYCLE_DISTANCE)

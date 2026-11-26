@@ -1,0 +1,114 @@
+"""Regression tests for attack timing and enemy bullet collisions."""
+
+import unittest
+from math import pi
+
+from combat import EnemyCombat, Pistol
+from world import Bullet, Enemy, Player, World
+
+
+class EnemyAttackTests(unittest.TestCase):
+    def setUp(self):
+        self.combat = EnemyCombat()
+        self.enemy = Enemy(5.5, 1.5)
+
+    def make_world(self, row="#........#"):
+        return World(
+            tiles=("##########", row, "#........#", "##########"),
+            player=Player(1.5, 1.5),
+            enemies=[self.enemy],
+        )
+
+    def test_aim_fire_recover_and_wait_before_next_attack(self):
+        world = self.make_world()
+        self.combat.update(world, 0.05)
+        self.assertEqual(self.enemy.sprite_frame, 5)
+        self.assertAlmostEqual(self.enemy.angle, pi)
+        self.combat.update(world, 0.17)
+        self.assertFalse(world.enemy_bullets)
+
+        self.combat.update(world, 0.02)
+        self.assertEqual(self.enemy.sprite_frame, 6)
+        self.assertEqual(len(world.enemy_bullets), 1)
+        self.assertAlmostEqual(world.enemy_bullets[0].x, 5.42)
+        self.combat.update(world, 0.06)
+        self.assertEqual(self.enemy.sprite_frame, 7)
+        self.assertEqual(len(world.enemy_bullets), 1)
+        self.assertEqual(self.combat.update(world, 0.49), 1)
+        self.assertFalse(world.enemy_bullets)
+        self.assertEqual(self.enemy.sprite_frame, 0)
+        self.assertEqual(self.combat.update(world, 0.83), 0)
+        self.assertEqual(self.enemy.sprite_frame, 0)
+        self.combat.update(world, 0.02)
+        self.assertEqual(self.enemy.sprite_frame, 5)
+
+    def test_sight_and_range_are_checked_again_while_aiming(self):
+        self.assertEqual(self.combat.update(self.make_world("#...#....#"), 0.2), 0)
+        self.assertEqual(self.enemy.sprite_frame, 0)
+        world = self.make_world("#...D....#")
+        self.combat.update(world, 0.2)
+        self.assertEqual(self.enemy.sprite_frame, 0)
+        world.player.keys.add("brass")
+        world.open_door(4, 1)
+        self.combat.update(world, 0.01)
+        self.assertEqual(self.enemy.sprite_frame, 5)
+
+        world.doors[4, 1].is_open = False
+        self.combat.update(world, 0.2)
+        self.assertEqual(self.enemy.sprite_frame, 0)
+        self.assertFalse(world.enemy_bullets)
+
+        self.enemy.x = 8.5
+        world.open_door(4, 1)
+        self.combat.update(world, 0.2)
+        self.assertEqual(self.enemy.sprite_frame, 0)
+
+    def test_player_bullet_cancels_aim_before_enemy_can_fire(self):
+        for health in (100, 20):
+            with self.subTest(health=health):
+                self.enemy = Enemy(5.5, 1.5, health=health)
+                world = self.make_world()
+                self.combat.update(world, 0.01)
+                self.combat.update(world, 0.17)
+                world.bullets.append(Bullet(5.0, 1.5, 1, 0, 10))
+                Pistol().update(world, False, 0.05)
+                self.combat.update(world, 0.05)
+                self.assertFalse(world.enemy_bullets)
+                self.assertEqual(self.enemy.sprite_frame, 8 if health == 100 else 9)
+                world.update(0.23)
+                self.combat.update(world, 0.05)
+                self.assertEqual(self.enemy.sprite_frame, 5 if health == 100 else 11)
+                self.assertFalse(world.enemy_bullets)
+
+    def test_large_frame_fires_once_and_overlap_hits_immediately(self):
+        world = self.make_world()
+        world.player.x = self.enemy.x
+        self.combat.update(world, 0.01)
+        self.assertEqual(self.combat.update(world, 0.5), 1)
+        self.assertFalse(world.enemy_bullets)
+        self.assertEqual(self.combat.update(world, 0.5), 0)
+
+    def test_in_flight_bullet_keeps_course_after_player_moves_and_enemy_dies(self):
+        world = self.make_world()
+        self.combat.update(world, 0.01)
+        self.combat.update(world, 0.18)
+        bullet, = world.enemy_bullets
+        world.damage_enemy(self.enemy, 100)
+        world.player.y = 2.5
+        self.assertEqual(self.combat.update(world, 0.5), 0)
+        self.assertEqual(world.enemy_bullets, [bullet])
+        self.assertAlmostEqual(bullet.x, 1.5)
+        self.assertEqual(bullet.y, 1.5)
+        self.assertEqual(self.combat.update(world, 0.5), 0)
+        self.assertFalse(world.enemy_bullets)
+
+    def test_in_flight_bullet_cannot_hit_player_through_closed_door(self):
+        world = self.make_world("#...D....#")
+        self.enemy.health = 0
+        world.enemy_bullets.append(Bullet(5.5, 1.5, -1, 0, 6))
+        self.assertEqual(self.combat.update(world, 0.7), 0)
+        self.assertFalse(world.enemy_bullets)
+
+
+if __name__ == "__main__":
+    unittest.main()

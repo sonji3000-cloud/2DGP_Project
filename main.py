@@ -5,7 +5,7 @@ from time import perf_counter
 
 import pico2d as pico
 
-from combat import Pistol
+from combat import EnemyCombat, Pistol
 from raycast import cast_wall
 from render import HEIGHT, WIDTH, AmmoHud, FirstPersonRenderer, TopDownRenderer
 from world import World
@@ -36,6 +36,7 @@ class Game:
     def __init__(self) -> None:
         self.world = World()
         self.pistol = Pistol()
+        self.enemy_combat = EnemyCombat()
         self.held: set[int] = set()
         self.first_person = False
 
@@ -91,6 +92,7 @@ class Game:
                 first_person_renderer.update_walk(hypot(dx, dy) if self.first_person else 0.0, dt)
                 self.pistol.update(self.world, pico.SDLK_SPACE in pressed, dt,
                                    reload_pressed=pico.SDLK_r in pressed)
+                self.enemy_combat.update(self.world, dt)
 
                 pico.clear_canvas()
                 frame = self.pistol.sprite_frame

@@ -1,9 +1,28 @@
-"""Update pistol fire and projectile impacts in world coordinates."""
+"""Update player and enemy fire and projectile impacts in world coordinates."""
 
-from math import cos, inf, sin, sqrt
+from math import atan2, cos, hypot, inf, sin, sqrt
 
 from raycast import cast_wall
-from world import ENEMY_RADIUS, Bullet, Enemy, Player, World
+from world import ENEMY_RADIUS, PLAYER_RADIUS, Bullet, Enemy, Player, World
+
+
+def _circle_impact(bullet: Bullet, x: float, y: float, radius: float) -> float | None:
+    dx, dy = x - bullet.x, y - bullet.y
+    radius_squared = radius ** 2
+    if dx * dx + dy * dy <= radius_squared:
+        return 0.0
+
+    along = dx * bullet.dx + dy * bullet.dy
+    across = dx * bullet.dy - dy * bullet.dx
+    if along <= 0 or across * across > radius_squared:
+        return None
+    return along - sqrt(radius_squared - across * across)
+
+
+def _move_bullet(bullet: Bullet, distance: float) -> None:
+    bullet.x += bullet.dx * distance
+    bullet.y += bullet.dy * distance
+    bullet.range_left -= distance
 
 
 class Pistol:
@@ -89,9 +108,7 @@ class Pistol:
                 world.damage_enemy(enemy, self.DAMAGE)
             return False
 
-        bullet.x += bullet.dx * distance
-        bullet.y += bullet.dy * distance
-        bullet.range_left -= distance
+        _move_bullet(bullet, distance)
         return bullet.range_left > 0.0
 
     @classmethod
@@ -102,7 +119,7 @@ class Pistol:
         for enemy in world.enemies:
             if not enemy.alive:
                 continue
-            impact = cls._enemy_distance(bullet, enemy)
+            impact = _circle_impact(bullet, enemy.x, enemy.y, ENEMY_RADIUS)
             if impact is not None and impact <= distance and impact < first_distance:
                 first_enemy = enemy
                 first_distance = impact
@@ -111,15 +128,81 @@ class Pistol:
             return None
         return first_distance, first_enemy
 
-    @staticmethod
-    def _enemy_distance(bullet: Bullet, enemy: Enemy) -> float | None:
-        dx, dy = enemy.x - bullet.x, enemy.y - bullet.y
-        radius_squared = ENEMY_RADIUS ** 2
-        if dx * dx + dy * dy <= radius_squared:
-            return 0.0
 
-        along = dx * bullet.dx + dy * bullet.dy
-        across = dx * bullet.dy - dy * bullet.dx
-        if along <= 0 or across * across > radius_squared:
+class EnemyCombat:
+    RANGE = 6.0
+    BULLET_SPEED = 8.0
+    REATTACK_DELAY = 1.4
+
+    def update(self, world: World, dt: float) -> int:
+        """Advance attacks and return the number of new hits on the player."""
+        hits = 0
+        remaining = []
+        for bullet in world.enemy_bullets:
+            hits += self._advance(world, bullet, dt, remaining)
+        for enemy in world.enemies:
+            shot = self._update_attack(world, enemy, dt)
+            if shot is not None:
+                bullet, flight_time = shot
+                hits += self._advance(world, bullet, flight_time, remaining)
+        world.enemy_bullets[:] = remaining
+        return hits
+
+    def _update_attack(self, world: World, enemy: Enemy, dt: float) -> tuple[Bullet, float] | None:
+        if not enemy.alive:
             return None
-        return along - sqrt(radius_squared - across * across)
+
+        enemy.attack_cooldown = max(0.0, enemy.attack_cooldown - dt)
+        elapsed = enemy.attack_elapsed
+        if elapsed is not None and not enemy.aiming:
+            elapsed += dt
+            enemy.attack_elapsed = elapsed if elapsed < enemy.ATTACK_END else None
+            return None
+        if enemy.hit_flash > 0 or enemy.attack_cooldown > 0:
+            return None
+
+        direction = self._aim_direction(world, enemy)
+        if direction is None:
+            enemy.attack_elapsed = None
+            return None
+        dx, dy = direction
+        enemy.angle = atan2(dy, dx)
+        if elapsed is None:
+            enemy.attack_elapsed = 0.0
+            return None
+
+        elapsed += dt
+        enemy.attack_elapsed = elapsed if elapsed < enemy.ATTACK_END else None
+        if elapsed < enemy.AIM_TIME:
+            return None
+
+        # The aim-to-fire transition happens once, even if a frame skips the flash.
+        flight_time = elapsed - enemy.AIM_TIME
+        enemy.attack_cooldown = max(0.0, self.REATTACK_DELAY - flight_time)
+        return Bullet(enemy.x, enemy.y, dx, dy, self.RANGE), flight_time
+
+    def _aim_direction(self, world: World, enemy: Enemy) -> tuple[float, float] | None:
+        dx, dy = world.player.x - enemy.x, world.player.y - enemy.y
+        distance = hypot(dx, dy)
+        if distance > self.RANGE:
+            return None
+        if distance:
+            dx, dy = dx / distance, dy / distance
+        else:
+            dx, dy = cos(enemy.angle), sin(enemy.angle)
+        if cast_wall(world, enemy.x, enemy.y, dx, dy, distance) is not None:
+            return None
+        return dx, dy
+
+    def _advance(self, world: World, bullet: Bullet, dt: float, remaining: list[Bullet]) -> int:
+        distance = min(self.BULLET_SPEED * dt, bullet.range_left)
+        wall = cast_wall(world, bullet.x, bullet.y, bullet.dx, bullet.dy, distance)
+        player = world.player
+        hit = _circle_impact(bullet, player.x, player.y, PLAYER_RADIUS)
+        if hit is not None and hit <= distance and (wall is None or hit < wall.distance):
+            return 1
+        if wall is None:
+            _move_bullet(bullet, distance)
+            if bullet.range_left > 0:
+                remaining.append(bullet)
+        return 0

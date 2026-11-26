@@ -1,7 +1,7 @@
 """The map and gameplay state shared by both views."""
 
 from dataclasses import dataclass, field
-from math import ceil, floor, hypot
+from math import ceil, floor, hypot, pi
 
 
 # The map is written from top to bottom. World y increases upwards.
@@ -53,11 +53,18 @@ class AmmoPickup:
 
 @dataclass
 class Enemy:
+    AIM_TIME = 0.18
+    MUZZLE_FLASH_END = 0.24
+    ATTACK_END = 0.40
+
     x: float
     y: float
     health: int = 100
     hit_flash: float = 0.0
     death_elapsed: float = 0.0
+    angle: float = pi
+    attack_elapsed: float | None = None
+    attack_cooldown: float = 0.0
 
     @property
     def alive(self) -> bool:
@@ -67,7 +74,19 @@ class Enemy:
     def sprite_frame(self) -> int:
         if not self.alive:
             return 9 + min(2, int(self.death_elapsed / 0.1))
-        return 8 if self.hit_flash > 0 else 0
+        if self.hit_flash > 0:
+            return 8
+        if self.attack_elapsed is None:
+            return 0
+        if self.attack_elapsed < self.AIM_TIME:
+            return 5
+        if self.attack_elapsed < self.MUZZLE_FLASH_END:
+            return 6
+        return 7
+
+    @property
+    def aiming(self) -> bool:
+        return self.attack_elapsed is not None and self.attack_elapsed < self.AIM_TIME
 
     def take_damage(self, damage: int) -> bool:
         """Return True only when this hit kills the enemy."""
@@ -75,6 +94,8 @@ class Enemy:
             return False
         self.health = max(0, self.health - damage)
         self.hit_flash = 0.22
+        if self.aiming or not self.alive:
+            self.attack_elapsed = None
         if not self.alive:
             self.death_elapsed = 0.0
             return True
@@ -105,6 +126,7 @@ class World:
     ])
     ammo_pickups: list[AmmoPickup] = field(default_factory=list)
     bullets: list[Bullet] = field(default_factory=list)
+    enemy_bullets: list[Bullet] = field(default_factory=list)
     doors: dict[tuple[int, int], Door] = field(init=False)
     keys: list[KeyPickup] = field(init=False)
     message: str = ""
