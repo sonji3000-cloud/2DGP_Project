@@ -1,5 +1,6 @@
 """Pico2d drawing code for the prototype."""
 
+from ctypes import byref
 from math import atan2, ceil, cos, exp, floor, hypot, pi, sin, tan, tau
 from pathlib import Path
 
@@ -9,7 +10,7 @@ from pico2d import pico2d as pico_canvas
 
 from combat import Pistol
 from floor_render import FloorRenderer
-from world import AmmoPickup, Bullet, Enemy, World
+from world import AmmoPickup, Bullet, Enemy, Player, World
 from raycast import cast_wall
 
 
@@ -49,6 +50,11 @@ TOP_DOWN_LASER = (207, 58, 49)
 TOP_DOWN_LASER_DOT = (255, 108, 91)
 KEY_COLOR = (235, 188, 71)
 DOOR_COLOR = (173, 120, 57)
+HEALTH_COLOR = (148, 182, 118)
+HEALTH_DANGER = (255, 100, 91)
+HEALTH_TRACK = (63, 51, 47)
+HIT_BORDER_COLOR = (225, 34, 28)
+HIT_BORDER_WIDTH = 24
 
 
 def create_key_sprite() -> pico.Image:
@@ -131,6 +137,40 @@ class AmmoHud:
             label += "  NO AMMO"
             color = SHOT
         self._font.draw(24, 29, label, color)
+
+    def draw_health(self, player: Player) -> None:
+        left, right = WIDTH - 268, WIDTH - 12
+        fill_rect(left, 12, right, 46, BACKGROUND)
+        low_health = player.health <= 25
+        text_color = HEALTH_DANGER if player.hit_flash > 0 or low_health else SIGHT
+        self._font.draw(left + 12, 29, f"HP {player.health}/{player.MAX_HEALTH}", text_color)
+
+        track_left, track_right = left + 140, right - 12
+        fill_rect(track_left, 24, track_right, 33, HEALTH_TRACK)
+        track_width = track_right - track_left + 1
+        filled = round(track_width * player.health / player.MAX_HEALTH)
+        if filled > 0:
+            bar_color = HEALTH_DANGER if low_health else HEALTH_COLOR
+            fill_rect(track_left, 24, track_left + filled - 1, 33, bar_color)
+
+    @staticmethod
+    def draw_damage_flash(player: Player) -> None:
+        if player.hit_flash <= 0:
+            return
+
+        renderer = pico_canvas.renderer
+        previous_blend = sdl2.SDL_BlendMode()
+        sdl2.SDL_GetRenderDrawBlendMode(renderer, byref(previous_blend))
+        sdl2.SDL_SetRenderDrawBlendMode(renderer, sdl2.SDL_BLENDMODE_BLEND)
+        strength = player.hit_flash / player.HIT_FLASH_TIME
+        try:
+            for inset in range(HIT_BORDER_WIDTH):
+                opacity = round(204 * strength * (1 - inset / HIT_BORDER_WIDTH))
+                sdl2.SDL_SetRenderDrawColor(renderer, *HIT_BORDER_COLOR, opacity)
+                rect = sdl2.SDL_Rect(inset, inset, WIDTH - 2 * inset, HEIGHT - 2 * inset)
+                sdl2.SDL_RenderDrawRect(renderer, rect)
+        finally:
+            sdl2.SDL_SetRenderDrawBlendMode(renderer, previous_blend)
 
     def draw_interactions(self, world: World) -> None:
         fill_rect(12, HEIGHT - 46, 548, HEIGHT - 12, BACKGROUND)

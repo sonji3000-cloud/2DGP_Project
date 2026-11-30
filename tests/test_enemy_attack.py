@@ -109,6 +109,31 @@ class EnemyAttackTests(unittest.TestCase):
         world.enemy_bullets.append(Bullet(5.5, 1.5, -1, 0, 6))
         self.assertEqual(self.combat.update(world, 0.7), 0)
         self.assertFalse(world.enemy_bullets)
+        self.assertEqual(world.player.health, 100)
+        self.assertEqual(world.player.hit_flash, 0)
+
+    def test_enemy_bullet_hits_reduce_health_once_each_and_start_flash(self):
+        world = self.make_world()
+        world.enemies.clear()
+        world.enemy_bullets = [Bullet(3.0, 1.5, -1, 0, 6) for _ in range(2)]
+        self.assertEqual(self.combat.update(world, 0.05), 2)
+        self.assertEqual(world.player.health, 80)
+        self.assertGreater(world.player.hit_flash, 0)
+        self.assertFalse(world.enemy_bullets)
+
+        world.update(0.3)
+        self.assertEqual(self.combat.update(world, 0.05), 0)
+        self.assertEqual(world.player.health, 80)
+        self.assertEqual(world.player.hit_flash, 0)
+
+    def test_enemy_bullet_overkill_leaves_health_at_zero(self):
+        world = self.make_world()
+        world.enemies.clear()
+        world.player.health = 5
+        world.enemy_bullets.append(Bullet(3.0, 1.5, -1, 0, 6))
+        self.assertEqual(self.combat.update(world, 0.05), 1)
+        self.assertEqual(world.player.health, 0)
+        self.assertGreater(world.player.hit_flash, 0)
 
     def test_visible_enemy_walks_then_stops_to_aim(self):
         world = self.make_world()

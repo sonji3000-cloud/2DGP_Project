@@ -30,10 +30,24 @@ ENEMY_RADIUS = 0.25
 
 @dataclass
 class Player:
+    MAX_HEALTH = 100
+    HIT_FLASH_TIME = 0.28
+
     x: float = 2.5
     y: float = 4.5
     angle: float = 0.0
     keys: set[str] = field(default_factory=set)
+    health: int = MAX_HEALTH
+    hit_flash: float = 0.0
+
+    def take_damage(self, amount: int) -> None:
+        if amount <= 0:
+            return
+        self.health = max(0, self.health - amount)
+        self.hit_flash = self.HIT_FLASH_TIME
+
+    def update(self, dt: float) -> None:
+        self.hit_flash = max(0.0, self.hit_flash - dt)
 
 
 @dataclass
@@ -170,6 +184,7 @@ class World:
 
     def update(self, dt: float) -> None:
         self.message_time = max(0.0, self.message_time - dt)
+        self.player.update(dt)
         for enemy in self.enemies:
             enemy.update(dt)
         remaining = []

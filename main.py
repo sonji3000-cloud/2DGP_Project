@@ -100,6 +100,8 @@ class Game:
                     first_person_renderer.draw(self.world, frame)
                 else:
                     top_down_renderer.draw(self.world, frame)
+                ammo_hud.draw_damage_flash(player)
+                ammo_hud.draw_health(player)
                 ammo_hud.draw(self.pistol)
                 ammo_hud.draw_interactions(self.world)
                 pico.update_canvas()

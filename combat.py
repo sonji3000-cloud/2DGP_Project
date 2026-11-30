@@ -133,12 +133,13 @@ class EnemyCombat:
     RANGE = 6.0
     AIM_RANGE = 3.0
     BULLET_SPEED = 8.0
+    BULLET_DAMAGE = 10
     REATTACK_DELAY = 1.4
     PASS_LOOKAHEAD = 1.0
     PASS_CLEARANCE = 2 * ENEMY_RADIUS + 0.05
 
     def update(self, world: World, dt: float) -> int:
-        """Advance pursuit and attacks, returning the number of new player hits."""
+        """Advance pursuit and attacks, applying damage once per bullet hit."""
         hits = 0
         remaining = []
         for bullet in world.enemy_bullets:
@@ -149,6 +150,8 @@ class EnemyCombat:
                 bullet, flight_time = shot
                 hits += self._advance(world, bullet, flight_time, remaining)
         world.enemy_bullets[:] = remaining
+        if hits:
+            world.player.take_damage(hits * self.BULLET_DAMAGE)
         return hits
 
     def _update_enemy(self, world: World, enemy: Enemy, dt: float) -> tuple[Bullet, float] | None:
