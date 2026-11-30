@@ -1,9 +1,9 @@
-"""Update player and enemy fire and projectile impacts in world coordinates."""
+"""Update pursuit, ranged and melee attacks, and projectile impacts."""
 
 from math import atan2, cos, hypot, inf, sin, sqrt
 
 from raycast import cast_wall
-from world import ENEMY_RADIUS, PLAYER_RADIUS, Bullet, Enemy, Player, World
+from world import ENEMY_RADIUS, PLAYER_RADIUS, Bullet, Enemy, GuardDog, Player, World
 
 
 def _circle_impact(bullet: Bullet, x: float, y: float, radius: float) -> float | None:
@@ -131,30 +131,38 @@ class Pistol:
 
 class EnemyCombat:
     RANGE = 6.0
-    AIM_RANGE = 3.0
     BULLET_SPEED = 8.0
     BULLET_DAMAGE = 10
-    REATTACK_DELAY = 1.4
     PASS_LOOKAHEAD = 1.0
     PASS_CLEARANCE = 2 * ENEMY_RADIUS + 0.05
 
     def update(self, world: World, dt: float) -> int:
-        """Advance pursuit and attacks, applying damage once per bullet hit."""
-        hits = 0
+        """Advance pursuit and attacks, returning the number of player hits."""
+        bullet_hits = 0
+        bite_hits = 0
         remaining = []
         for bullet in world.enemy_bullets:
-            hits += self._advance(world, bullet, dt, remaining)
+            bullet_hits += self._advance(world, bullet, dt, remaining)
         for enemy in world.enemies:
-            shot = self._update_enemy(world, enemy, dt)
-            if shot is not None:
-                bullet, flight_time = shot
-                hits += self._advance(world, bullet, flight_time, remaining)
+            strike_elapsed = self._update_enemy(world, enemy, dt)
+            if strike_elapsed is None:
+                continue
+            sight = self._sight_to_player(world, enemy)
+            if sight is None:
+                continue
+            dx, dy, distance = sight
+            if isinstance(enemy, GuardDog):
+                if distance <= enemy.BITE_RANGE + 1e-6:
+                    bite_hits += 1
+            else:
+                bullet = Bullet(enemy.x, enemy.y, dx, dy, self.RANGE)
+                bullet_hits += self._advance(world, bullet, strike_elapsed, remaining)
         world.enemy_bullets[:] = remaining
-        if hits:
-            world.player.take_damage(hits * self.BULLET_DAMAGE)
-        return hits
+        damage = bullet_hits * self.BULLET_DAMAGE + bite_hits * GuardDog.BITE_DAMAGE
+        world.player.take_damage(damage)
+        return bullet_hits + bite_hits
 
-    def _update_enemy(self, world: World, enemy: Enemy, dt: float) -> tuple[Bullet, float] | None:
+    def _update_enemy(self, world: World, enemy: Enemy, dt: float) -> float | None:
         previous_walk = enemy.walk_distance
         enemy.walk_distance = None
         if not enemy.alive:
@@ -168,6 +176,9 @@ class EnemyCombat:
             return None
         if enemy.hit_flash > 0:
             return None
+        if elapsed is not None and isinstance(enemy, GuardDog):
+            # A committed bite can miss. Keep the dog in place until the animation ends.
+            return self._advance_windup(enemy, elapsed, dt)
 
         sight = self._sight_to_player(world, enemy)
         if sight is None:
@@ -176,9 +187,9 @@ class EnemyCombat:
             return None
         dx, dy, distance = sight
         enemy.angle = atan2(dy, dx)
-        if distance > self.AIM_RANGE + 1e-6:
+        if distance > enemy.ATTACK_RANGE + 1e-6:
             enemy.attack_elapsed = None
-            step = min(distance - self.AIM_RANGE, enemy.CHASE_SPEED * dt)
+            step = min(distance - enemy.ATTACK_RANGE, enemy.CHASE_SPEED * dt)
             x, y = enemy.x, enemy.y
             move_x, move_y = self._chase_direction(world, enemy, dx, dy, step)
             world.move_enemy(enemy, move_x * step, move_y * step)
@@ -186,7 +197,7 @@ class EnemyCombat:
             traveled = hypot(moved_x, moved_y)
             if traveled > 1e-6:
                 enemy.angle = atan2(moved_y, moved_x)
-                cycle = 4 * enemy.WALK_FRAME_DISTANCE
+                cycle = enemy.WALK_FRAMES * enemy.WALK_FRAME_DISTANCE
                 enemy.walk_distance = ((previous_walk or 0.0) + traveled) % cycle
             return None
         enemy.pass_side = 0
@@ -196,15 +207,19 @@ class EnemyCombat:
             enemy.attack_elapsed = 0.0
             return None
 
+        return self._advance_windup(enemy, elapsed, dt)
+
+    @staticmethod
+    def _advance_windup(enemy: Enemy, elapsed: float, dt: float) -> float | None:
         elapsed += dt
         enemy.attack_elapsed = elapsed if elapsed < enemy.ATTACK_END else None
-        if elapsed < enemy.AIM_TIME:
+        if elapsed < enemy.WINDUP_TIME:
             return None
 
-        # The aim-to-fire transition happens once, even if a frame skips the flash.
-        flight_time = elapsed - enemy.AIM_TIME
-        enemy.attack_cooldown = max(0.0, self.REATTACK_DELAY - flight_time)
-        return Bullet(enemy.x, enemy.y, dx, dy, self.RANGE), flight_time
+        # Trigger once even if a frame skips the visible strike pose.
+        strike_elapsed = elapsed - enemy.WINDUP_TIME
+        enemy.attack_cooldown = max(0.0, enemy.REATTACK_DELAY - strike_elapsed)
+        return strike_elapsed
 
     def _chase_direction(self, world: World, enemy: Enemy,
                          dx: float, dy: float, step: float) -> tuple[float, float]:

@@ -5,7 +5,7 @@ from math import ceil, floor, hypot, pi
 
 
 # The map is written from top to bottom. World y increases upwards.
-# E marks a basic soldier's starting tile.
+# E marks a basic soldier and G marks a guard dog.
 TEST_MAP = tuple(reversed((
     "#####################",
     "#.........#.........#",
@@ -17,7 +17,7 @@ TEST_MAP = tuple(reversed((
     "#...#.....#....#..E.#",
     "#.K....E..#..E.#....#",
     "#.........#.........#",
-    "#.....E...D...E.....#",
+    "#.....E...D.G.E.....#",
     "#.........#....#....#",
     "#...#.....#....#.E..#",
     "#.........#.........#",
@@ -74,11 +74,18 @@ class AmmoPickup:
 
 @dataclass
 class Enemy:
-    AIM_TIME = 0.18
-    MUZZLE_FLASH_END = 0.24
+    WINDUP_TIME = 0.18
+    STRIKE_END = 0.24
     ATTACK_END = 0.40
+    ATTACK_RANGE = 3.0
+    REATTACK_DELAY = 1.4
     CHASE_SPEED = 1.8
+    WALK_FRAMES = 4
     WALK_FRAME_DISTANCE = CHASE_SPEED * 0.12
+    ATTACK_FRAME = 5
+    HIT_FRAME = 8
+    DEATH_FRAME = 9
+    AMMO_DROP = 8
 
     x: float
     y: float
@@ -98,22 +105,22 @@ class Enemy:
     @property
     def sprite_frame(self) -> int:
         if not self.alive:
-            return 9 + min(2, int(self.death_elapsed / 0.1))
+            return self.DEATH_FRAME + min(2, int(self.death_elapsed / 0.1))
         if self.hit_flash > 0:
-            return 8
+            return self.HIT_FRAME
         if self.attack_elapsed is None:
             if self.walk_distance is None:
                 return 0
-            return 1 + int(self.walk_distance / self.WALK_FRAME_DISTANCE) % 4
-        if self.attack_elapsed < self.AIM_TIME:
-            return 5
-        if self.attack_elapsed < self.MUZZLE_FLASH_END:
-            return 6
-        return 7
+            return 1 + int(self.walk_distance / self.WALK_FRAME_DISTANCE) % self.WALK_FRAMES
+        if self.attack_elapsed < self.WINDUP_TIME:
+            return self.ATTACK_FRAME
+        if self.attack_elapsed < self.STRIKE_END:
+            return self.ATTACK_FRAME + 1
+        return self.ATTACK_FRAME + 2
 
     @property
     def aiming(self) -> bool:
-        return self.attack_elapsed is not None and self.attack_elapsed < self.AIM_TIME
+        return self.attack_elapsed is not None and self.attack_elapsed < self.WINDUP_TIME
 
     def take_damage(self, damage: int) -> bool:
         """Return True only when this hit kills the enemy."""
@@ -132,6 +139,26 @@ class Enemy:
         self.hit_flash = max(0.0, self.hit_flash - dt)
         if not self.alive:
             self.death_elapsed = min(0.2, self.death_elapsed + dt)
+
+
+@dataclass
+class GuardDog(Enemy):
+    WINDUP_TIME = 0.10
+    STRIKE_END = 0.19
+    ATTACK_END = 0.32
+    ATTACK_RANGE = 0.60
+    BITE_RANGE = 0.70
+    BITE_DAMAGE = 15
+    REATTACK_DELAY = 0.9
+    CHASE_SPEED = 2.9
+    WALK_FRAMES = 6
+    WALK_FRAME_DISTANCE = CHASE_SPEED * 0.07
+    ATTACK_FRAME = 7
+    HIT_FRAME = 10
+    DEATH_FRAME = 11
+    AMMO_DROP = 0
+
+    health: int = 60
 
 
 @dataclass
@@ -167,6 +194,8 @@ class World:
                     self.keys.append(KeyPickup(x + 0.5, y + 0.5))
                 elif tile == "E":
                     self.enemies.append(Enemy(x + 0.5, y + 0.5))
+                elif tile == "G":
+                    self.enemies.append(GuardDog(x + 0.5, y + 0.5))
 
     @property
     def width(self) -> int:
@@ -197,8 +226,8 @@ class World:
         self.keys[:] = remaining
 
     def damage_enemy(self, enemy: Enemy, damage: int) -> None:
-        if enemy.take_damage(damage):
-            self.ammo_pickups.append(AmmoPickup(enemy.x, enemy.y))
+        if enemy.take_damage(damage) and enemy.AMMO_DROP:
+            self.ammo_pickups.append(AmmoPickup(enemy.x, enemy.y, enemy.AMMO_DROP))
 
     def collect_ammo(self) -> int:
         amount = 0
