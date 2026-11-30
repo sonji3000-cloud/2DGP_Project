@@ -328,6 +328,7 @@ class FirstPersonRenderer:
         self._floor = FloorRenderer(FLOOR_TEXTURE_PATH, WIDTH, HEIGHT, CAMERA_PLANE)
         self.pistol_sheet = pico.load_image(str(PISTOL_SHEET_PATH))
         self._enemy_sheet = pico.load_image(str(ASSET_DIR / f"{ENEMY_SPRITE}_first_person.png"))
+        self._dog_sheet = pico.load_image(str(ASSET_DIR / f"{GUARD_DOG_SPRITE}_first_person.png"))
         self._key_sprite = create_key_sprite()
         self._ammo_sprite = create_ammo_sprite()
         self.reset_walk()
@@ -400,8 +401,9 @@ class FirstPersonRenderer:
                 self._draw_enemy_bullet(center, depth, focal_length, depths)
                 continue
             if isinstance(item, Enemy):
-                sheet = self._enemy_sheet
+                sheet = self._dog_sheet if isinstance(item, GuardDog) else self._enemy_sheet
                 cell = FIRST_PERSON_ENEMY_CELL
+                # The dog is drawn shorter within the same ground-aligned cell.
                 world_size = 1.0
                 frame = item.sprite_frame
                 color = ENEMY_HIT_COLOR if item.hit_flash > 0 else (255, 255, 255)
