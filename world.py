@@ -5,7 +5,7 @@ from math import ceil, floor, hypot, pi
 
 
 # The map is written from top to bottom. World y increases upwards.
-# E marks a basic soldier and G marks a guard dog.
+# E marks a basic soldier, G a guard dog, and V a veteran soldier.
 TEST_MAP = tuple(reversed((
     "#####################",
     "#.........#.........#",
@@ -16,7 +16,7 @@ TEST_MAP = tuple(reversed((
     "#...#.###.#....#....#",
     "#...#.....#....#..E.#",
     "#.K....E..#..E.#....#",
-    "#.........#.........#",
+    "#.........#......V..#",
     "#.....E...D.G.E.....#",
     "#.........#....#....#",
     "#...#.....#....#.E..#",
@@ -112,9 +112,12 @@ class Enemy:
             if self.walk_distance is None:
                 return 0
             return 1 + int(self.walk_distance / self.WALK_FRAME_DISTANCE) % self.WALK_FRAMES
-        if self.attack_elapsed < self.WINDUP_TIME:
+        return self._attack_frame(self.attack_elapsed)
+
+    def _attack_frame(self, elapsed: float) -> int:
+        if elapsed < self.WINDUP_TIME:
             return self.ATTACK_FRAME
-        if self.attack_elapsed < self.STRIKE_END:
+        if elapsed < self.STRIKE_END:
             return self.ATTACK_FRAME + 1
         return self.ATTACK_FRAME + 2
 
@@ -162,12 +165,44 @@ class GuardDog(Enemy):
 
 
 @dataclass
+class VeteranSoldier(Enemy):
+    BURST_FIRE_TIMES = (0.12, 0.24, 0.36)
+    WINDUP_TIME = BURST_FIRE_TIMES[0]
+    FLASH_TIME = 0.05
+    RECOVERY_TIME = 0.13
+    ATTACK_END = BURST_FIRE_TIMES[-1] + FLASH_TIME + RECOVERY_TIME
+    REATTACK_DELAY = 1.10
+    BULLET_DAMAGE = 7
+
+    health: int = 140
+    burst_shots: int = 0
+    burst_direction: tuple[float, float] | None = None
+
+    def _attack_frame(self, elapsed: float) -> int:
+        if not self.burst_shots:
+            return self.ATTACK_FRAME
+        last_shot = self.BURST_FIRE_TIMES[self.burst_shots - 1]
+        if elapsed < last_shot + self.FLASH_TIME:
+            return self.ATTACK_FRAME + 1
+        return self.ATTACK_FRAME + 2
+
+    def take_damage(self, damage: int) -> bool:
+        killed = super().take_damage(damage)
+        if damage > 0:
+            self.attack_elapsed = None
+            self.burst_shots = 0
+            self.burst_direction = None
+        return killed
+
+
+@dataclass
 class Bullet:
     x: float
     y: float
     dx: float
     dy: float
     range_left: float
+    damage: int | None = None
 
 
 @dataclass
@@ -196,6 +231,8 @@ class World:
                     self.enemies.append(Enemy(x + 0.5, y + 0.5))
                 elif tile == "G":
                     self.enemies.append(GuardDog(x + 0.5, y + 0.5))
+                elif tile == "V":
+                    self.enemies.append(VeteranSoldier(x + 0.5, y + 0.5))
 
     @property
     def width(self) -> int:

@@ -1,9 +1,10 @@
 """Update pursuit, ranged and melee attacks, and projectile impacts."""
 
+from collections.abc import Iterator
 from math import atan2, cos, hypot, inf, sin, sqrt
 
 from raycast import cast_wall
-from world import ENEMY_RADIUS, PLAYER_RADIUS, Bullet, Enemy, GuardDog, Player, World
+from world import ENEMY_RADIUS, PLAYER_RADIUS, Bullet, Enemy, GuardDog, Player, VeteranSoldier, World
 
 
 def _circle_impact(bullet: Bullet, x: float, y: float, radius: float) -> float | None:
@@ -138,12 +139,20 @@ class EnemyCombat:
 
     def update(self, world: World, dt: float) -> int:
         """Advance pursuit and attacks, returning the number of player hits."""
-        bullet_hits = 0
-        bite_hits = 0
+        hits = 0
+        damage = 0
         remaining = []
         for bullet in world.enemy_bullets:
-            bullet_hits += self._advance(world, bullet, dt, remaining)
+            inflicted = self._advance(world, bullet, dt, remaining)
+            hits += bool(inflicted)
+            damage += inflicted
         for enemy in world.enemies:
+            if isinstance(enemy, VeteranSoldier):
+                for bullet, flight_time in self._update_veteran(world, enemy, dt):
+                    inflicted = self._advance(world, bullet, flight_time, remaining)
+                    hits += bool(inflicted)
+                    damage += inflicted
+                continue
             strike_elapsed = self._update_enemy(world, enemy, dt)
             if strike_elapsed is None:
                 continue
@@ -153,14 +162,59 @@ class EnemyCombat:
             dx, dy, distance = sight
             if isinstance(enemy, GuardDog):
                 if distance <= enemy.BITE_RANGE + 1e-6:
-                    bite_hits += 1
+                    hits += 1
+                    damage += enemy.BITE_DAMAGE
             else:
                 bullet = Bullet(enemy.x, enemy.y, dx, dy, self.RANGE)
-                bullet_hits += self._advance(world, bullet, strike_elapsed, remaining)
+                inflicted = self._advance(world, bullet, strike_elapsed, remaining)
+                hits += bool(inflicted)
+                damage += inflicted
         world.enemy_bullets[:] = remaining
-        damage = bullet_hits * self.BULLET_DAMAGE + bite_hits * GuardDog.BITE_DAMAGE
         world.player.take_damage(damage)
-        return bullet_hits + bite_hits
+        return hits
+
+    def _update_veteran(self, world: World, enemy: VeteranSoldier,
+                        dt: float) -> Iterator[tuple[Bullet, float]]:
+        elapsed = enemy.attack_elapsed
+        if elapsed is None:
+            enemy.burst_shots = 0
+            enemy.burst_direction = None
+
+        if not enemy.burst_shots:
+            first_shot_age = self._update_enemy(world, enemy, dt)
+            if first_shot_age is None:
+                return
+            sight = self._sight_to_player(world, enemy)
+            if sight is None:
+                return
+            dx, dy, _ = sight
+            enemy.burst_direction = dx, dy
+            elapsed = enemy.WINDUP_TIME + first_shot_age
+        else:
+            elapsed += dt
+            enemy.attack_cooldown = max(0.0, enemy.attack_cooldown - dt)
+            if enemy.burst_direction is not None and self._sight_to_player(world, enemy) is None:
+                enemy.burst_direction = None
+
+        if enemy.burst_direction is not None:
+            dx, dy = enemy.burst_direction
+            while enemy.burst_shots < len(enemy.BURST_FIRE_TIMES):
+                fire_time = enemy.BURST_FIRE_TIMES[enemy.burst_shots]
+                if elapsed < fire_time:
+                    break
+                enemy.burst_shots += 1
+                flight_time = elapsed - fire_time
+                enemy.attack_cooldown = max(0.0, enemy.REATTACK_DELAY - flight_time)
+                yield Bullet(enemy.x, enemy.y, dx, dy, self.RANGE, enemy.BULLET_DAMAGE), flight_time
+            if enemy.burst_shots == len(enemy.BURST_FIRE_TIMES):
+                enemy.burst_direction = None
+
+        last_shot = enemy.BURST_FIRE_TIMES[enemy.burst_shots - 1]
+        recovery_end = last_shot + enemy.FLASH_TIME + enemy.RECOVERY_TIME
+        if enemy.burst_direction is None and elapsed >= recovery_end:
+            enemy.attack_elapsed = None
+        else:
+            enemy.attack_elapsed = elapsed
 
     def _update_enemy(self, world: World, enemy: Enemy, dt: float) -> float | None:
         previous_walk = enemy.walk_distance
@@ -272,7 +326,7 @@ class EnemyCombat:
         player = world.player
         hit = _circle_impact(bullet, player.x, player.y, PLAYER_RADIUS)
         if hit is not None and hit <= distance and (wall is None or hit < wall.distance):
-            return 1
+            return self.BULLET_DAMAGE if bullet.damage is None else bullet.damage
         if wall is None:
             _move_bullet(bullet, distance)
             if bullet.range_left > 0:

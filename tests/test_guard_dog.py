@@ -23,7 +23,7 @@ class GuardDogTests(unittest.TestCase):
     def test_test_map_dog_begins_pursuit_only_after_door_opens(self):
         world = World()
         dog, = (enemy for enemy in world.enemies if isinstance(enemy, GuardDog))
-        self.assertEqual(len(world.enemies), 11)
+        self.assertEqual(sum(type(enemy) is Enemy for enemy in world.enemies), 10)
         self.assertEqual(dog.health, 60)
         world.player.x = 9.5
         self.combat.update(world, 0.05)

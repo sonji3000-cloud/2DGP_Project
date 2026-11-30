@@ -11,7 +11,7 @@ from sdl2.sdlttf import TTF_SizeUTF8
 
 from combat import Pistol
 from floor_render import FloorRenderer
-from world import AmmoPickup, Bullet, Enemy, GuardDog, Player, World
+from world import AmmoPickup, Bullet, Enemy, GuardDog, Player, VeteranSoldier, World
 from raycast import cast_wall
 
 
@@ -31,6 +31,7 @@ TEXTURE_DIR = ASSET_DIR / "textures"
 FLOOR_TEXTURE_PATH = TEXTURE_DIR / "floor_stone_flags.png"
 ENEMY_SPRITE = "enemy_wehrmacht_infantry_pistol"
 GUARD_DOG_SPRITE = "enemy_guard_dog"
+VETERAN_SPRITE = "enemy_ss_officer"
 ENEMY_HIT_COLOR = (255, 55, 55)
 FIRST_PERSON_ENEMY_CELL = 96
 PISTOL_SHEET_PATH = ASSET_DIR / "luger_p08_first_person.png"
@@ -209,6 +210,7 @@ class TopDownRenderer:
         self._walk_sheet = pico.load_image(str(ASSET_DIR / "luger_p08_top_down_walk.png"))
         self._enemy_sheet = pico.load_image(str(ASSET_DIR / f"{ENEMY_SPRITE}_top_down.png"))
         self._dog_sheet = pico.load_image(str(ASSET_DIR / f"{GUARD_DOG_SPRITE}_top_down.png"))
+        self._veteran_sheet = pico.load_image(str(ASSET_DIR / f"{VETERAN_SPRITE}_top_down.png"))
         self._key_sprite = create_key_sprite()
         self._ammo_sprite = create_ammo_sprite()
         self._map_tiles: tuple[str, ...] | None = None
@@ -258,7 +260,12 @@ class TopDownRenderer:
 
         for enemy in world.enemies:
             x, y = project(enemy.x, enemy.y)
-            sheet = self._dog_sheet if isinstance(enemy, GuardDog) else self._enemy_sheet
+            if isinstance(enemy, VeteranSoldier):
+                sheet = self._veteran_sheet
+            elif isinstance(enemy, GuardDog):
+                sheet = self._dog_sheet
+            else:
+                sheet = self._enemy_sheet
             color = ENEMY_HIT_COLOR if enemy.hit_flash > 0 else (255, 255, 255)
             sdl2.SDL_SetTextureColorMod(sheet.texture, *color)
             try:
