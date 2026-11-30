@@ -34,10 +34,14 @@ def read_input(held: set[int]) -> tuple[bool, set[int]]:
 
 class Game:
     def __init__(self) -> None:
+        self.held: set[int] = set()
+        self._reset_run()
+
+    def _reset_run(self) -> None:
         self.world = World()
         self.pistol = Pistol()
         self.enemy_combat = EnemyCombat()
-        self.held: set[int] = set()
+        self.held.clear()
         self.first_person = False
 
     def update_player(self, dt: float) -> None:
@@ -57,6 +61,24 @@ class Game:
         distance = MOVE_SPEED * dt / length
         self.world.move_player(dx * distance, dy * distance)
 
+    def _update_play(self, pressed: set[int], dt: float) -> tuple[float, float]:
+        if pico.SDLK_TAB in pressed:
+            self.first_person = not self.first_person
+        player = self.world.player
+        previous_x, previous_y = player.x, player.y
+        self.update_player(dt)
+        self.world.update(dt)
+        self.pistol.add_ammo(self.world.collect_ammo())
+        if pico.SDLK_f in pressed:
+            hit = cast_wall(self.world, player.x, player.y,
+                            cos(player.angle), sin(player.angle), 1.35)
+            if hit is not None:
+                self.world.open_door(hit.tile_x, hit.tile_y)
+        self.pistol.update(self.world, pico.SDLK_SPACE in pressed, dt,
+                           reload_pressed=pico.SDLK_r in pressed)
+        self.enemy_combat.update(self.world, dt)
+        return player.x - previous_x, player.y - previous_y
+
     def run(self) -> None:
         pico.open_canvas(WIDTH, HEIGHT, sync=True)
         top_down_renderer = None
@@ -75,26 +97,22 @@ class Game:
                 dt = min(now - last_time, MAX_FRAME_TIME)
                 last_time = now
 
-                if pico.SDLK_TAB in pressed:
-                    self.first_person = not self.first_person
-                player = self.world.player
-                previous_x, previous_y = player.x, player.y
-                self.update_player(dt)
-                self.world.update(dt)
-                self.pistol.add_ammo(self.world.collect_ammo())
-                if pico.SDLK_f in pressed:
-                    hit = cast_wall(self.world, player.x, player.y,
-                                    cos(player.angle), sin(player.angle), 1.35)
-                    if hit is not None:
-                        self.world.open_door(hit.tile_x, hit.tile_y)
-                dx, dy = player.x - previous_x, player.y - previous_y
-                top_down_renderer.update_walk(dx, dy)
-                first_person_renderer.update_walk(hypot(dx, dy) if self.first_person else 0.0, dt)
-                self.pistol.update(self.world, pico.SDLK_SPACE in pressed, dt,
-                                   reload_pressed=pico.SDLK_r in pressed)
-                self.enemy_combat.update(self.world, dt)
+                if self.world.player.health > 0:
+                    dx, dy = self._update_play(pressed, dt)
+                    top_down_renderer.update_walk(dx, dy)
+                    first_person_renderer.update_walk(hypot(dx, dy) if self.first_person else 0.0, dt)
+                elif pico.SDLK_RETURN in pressed or pico.SDLK_KP_ENTER in pressed:
+                    self._reset_run()
+                    top_down_renderer.reset_walk()
+                    first_person_renderer.reset_walk()
 
                 pico.clear_canvas()
+                player = self.world.player
+                if player.health == 0:
+                    ammo_hud.draw_death_screen()
+                    pico.update_canvas()
+                    continue
+
                 frame = self.pistol.sprite_frame
                 if self.first_person:
                     first_person_renderer.draw(self.world, frame)

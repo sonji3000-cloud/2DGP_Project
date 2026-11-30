@@ -1,12 +1,13 @@
 """Pico2d drawing code for the prototype."""
 
-from ctypes import byref
+from ctypes import byref, c_int
 from math import atan2, ceil, cos, exp, floor, hypot, pi, sin, tan, tau
 from pathlib import Path
 
 import pico2d as pico
 import sdl2
 from pico2d import pico2d as pico_canvas
+from sdl2.sdlttf import TTF_SizeUTF8
 
 from combat import Pistol
 from floor_render import FloorRenderer
@@ -123,6 +124,7 @@ class AmmoHud:
     def __init__(self) -> None:
         font_path = Path(pico.__file__).resolve().parent / "data" / "ConsolaMalgun.ttf"
         self._font = pico.load_font(str(font_path), 20)
+        self._death_font = pico.load_font(str(font_path), 52)
 
     def draw(self, pistol: Pistol) -> None:
         fill_rect(12, 12, 324, 46, BACKGROUND)
@@ -180,6 +182,22 @@ class AmmoHud:
             fill_rect(12, HEIGHT - 82, 548, HEIGHT - 48, BACKGROUND)
             self._font.draw(24, HEIGHT - 65, world.message, SIGHT)
 
+    def draw_death_screen(self) -> None:
+        center_x, center_y = WIDTH // 2, HEIGHT // 2
+        fill_rect(0, 0, WIDTH - 1, HEIGHT - 1, (24, 15, 17))
+        fill_rect(center_x - 214, center_y - 105, center_x + 214, center_y + 105, BACKGROUND)
+        fill_rect(center_x - 214, center_y + 102, center_x + 214, center_y + 105, HEALTH_DANGER)
+        self._draw_centered(self._death_font, center_y + 44, "YOU DIED", HEALTH_DANGER)
+        fill_rect(center_x - 122, center_y - 36, center_x + 122, center_y + 4, (72, 38, 39))
+        self._draw_centered(self._font, center_y - 16, "[ENTER] RESTART", SIGHT)
+        self._draw_centered(self._font, center_y - 68, "[ESC] QUIT", SIGHT)
+
+    @staticmethod
+    def _draw_centered(font: pico.Font, y: int, label: str, color: tuple[int, int, int]) -> None:
+        width = c_int()
+        TTF_SizeUTF8(font.font, label.encode("utf-8"), byref(width), None)
+        font.draw((WIDTH - width.value) // 2, y, label, color)
+
 
 class TopDownRenderer:
     def __init__(self) -> None:
@@ -193,6 +211,9 @@ class TopDownRenderer:
         self._ammo_sprite = create_ammo_sprite()
         self._map_tiles: tuple[str, ...] | None = None
         self._map_texture: pico.Image | None = None
+        self.reset_walk()
+
+    def reset_walk(self) -> None:
         self._walk_distance = 0.0
         self._walk_angle = 0.0
         self._walking = False
@@ -306,6 +327,9 @@ class FirstPersonRenderer:
         self._enemy_sheet = pico.load_image(str(ASSET_DIR / f"{ENEMY_SPRITE}_first_person.png"))
         self._key_sprite = create_key_sprite()
         self._ammo_sprite = create_ammo_sprite()
+        self.reset_walk()
+
+    def reset_walk(self) -> None:
         self._walk_phase = 0.0
         self._walk_amount = 0.0
 
