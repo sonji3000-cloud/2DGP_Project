@@ -42,6 +42,7 @@ PISTOL_BOB_HORIZONTAL = 3  # Pixels.
 PISTOL_BOB_VERTICAL = 4  # Pixels.
 PISTOL_BOB_RESPONSE = 14.0  # Per second.
 TOP_DOWN_CELL_SIZE = 64
+TOP_DOWN_TILE_SIZE = 55  # Screen pixels per tile, independent of map size.
 TOP_DOWN_WALK_FRAMES = 6
 TOP_DOWN_WALK_CYCLE_DISTANCE = 2.1  # World units per walk cycle.
 TOP_DOWN_LASER = (207, 58, 49)
@@ -165,7 +166,7 @@ class TopDownRenderer:
 
     def draw(self, world: World, pistol_frame: int) -> None:
         fill_rect(0, 0, WIDTH - 1, HEIGHT - 1, BACKGROUND)
-        scale = min((WIDTH - 80) // world.width, (HEIGHT - 80) // world.height)
+        scale = TOP_DOWN_TILE_SIZE
         player = world.player
         center_x, center_y = WIDTH // 2, HEIGHT // 2
         rotation = pi / 2 - player.angle
