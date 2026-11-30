@@ -5,16 +5,23 @@ from math import ceil, floor, hypot, pi
 
 
 # The map is written from top to bottom. World y increases upwards.
+# E marks a basic soldier's starting tile.
 TEST_MAP = tuple(reversed((
-    "#############",
-    "#......#....#",
-    "#.K#...#....#",
-    "#..#...#....#",
-    "#......D....#",
-    "#.....##....#",
-    "#.....##....#",
-    "#......#....#",
-    "#############",
+    "#####################",
+    "#.........#.........#",
+    "#.........#......E..#",
+    "#.....E...#..E......#",
+    "#.........#....#.##.#",
+    "#..E#.....#.##.#....#",
+    "#...#.###.#....#....#",
+    "#...#.....#....#..E.#",
+    "#.K....E..#..E.#....#",
+    "#.........#.........#",
+    "#.....E...D...E.....#",
+    "#.........#....#....#",
+    "#...#.....#....#.E..#",
+    "#.........#.........#",
+    "#####################",
 )))
 
 PLAYER_RADIUS = 0.2
@@ -125,10 +132,7 @@ class Bullet:
 class World:
     tiles: tuple[str, ...] = TEST_MAP
     player: Player = field(default_factory=Player)
-    enemies: list[Enemy] = field(default_factory=lambda: [
-        Enemy(6.5, 4.5),
-        Enemy(8.5, 2.5),
-    ])
+    enemies: list[Enemy] = field(default_factory=list)
     ammo_pickups: list[AmmoPickup] = field(default_factory=list)
     bullets: list[Bullet] = field(default_factory=list)
     enemy_bullets: list[Bullet] = field(default_factory=list)
@@ -146,6 +150,8 @@ class World:
                     self.doors[x, y] = Door(x, y)
                 elif tile == "K":
                     self.keys.append(KeyPickup(x + 0.5, y + 0.5))
+                elif tile == "E":
+                    self.enemies.append(Enemy(x + 0.5, y + 0.5))
 
     @property
     def width(self) -> int:

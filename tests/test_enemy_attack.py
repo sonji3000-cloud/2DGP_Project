@@ -110,8 +110,9 @@ class EnemyAttackTests(unittest.TestCase):
         self.assertFalse(world.enemy_bullets)
 
     def test_visible_enemy_walks_then_stops_to_aim(self):
-        world = World()
-        enemy = world.enemies[0]
+        world = self.make_world()
+        enemy = self.enemy
+        enemy.x = 6.5
         self.combat.update(world, 0.05)
         self.assertAlmostEqual(enemy.x, 6.41)
         self.assertEqual(enemy.sprite_frame, 1)
@@ -158,8 +159,9 @@ class EnemyAttackTests(unittest.TestCase):
         self.assertAlmostEqual(self.enemy.x, 3.25)
 
     def test_damage_interrupts_chase_and_death_ends_it(self):
-        world = World()
-        enemy = world.enemies[0]
+        world = self.make_world()
+        enemy = self.enemy
+        enemy.x = 6.5
         self.combat.update(world, 0.05)
         world.damage_enemy(enemy, 20)
         position = enemy.x
