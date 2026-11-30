@@ -134,6 +134,8 @@ class EnemyCombat:
     AIM_RANGE = 3.0
     BULLET_SPEED = 8.0
     REATTACK_DELAY = 1.4
+    PASS_LOOKAHEAD = 1.0
+    PASS_CLEARANCE = 2 * ENEMY_RADIUS + 0.05
 
     def update(self, world: World, dt: float) -> int:
         """Advance pursuit and attacks, returning the number of new player hits."""
@@ -167,6 +169,7 @@ class EnemyCombat:
         sight = self._sight_to_player(world, enemy)
         if sight is None:
             enemy.attack_elapsed = None
+            enemy.pass_side = 0
             return None
         dx, dy, distance = sight
         enemy.angle = atan2(dy, dx)
@@ -174,7 +177,8 @@ class EnemyCombat:
             enemy.attack_elapsed = None
             step = min(distance - self.AIM_RANGE, enemy.CHASE_SPEED * dt)
             x, y = enemy.x, enemy.y
-            world.move_enemy(enemy, dx * step, dy * step)
+            move_x, move_y = self._chase_direction(world, enemy, dx, dy, step)
+            world.move_enemy(enemy, move_x * step, move_y * step)
             moved_x, moved_y = enemy.x - x, enemy.y - y
             traveled = hypot(moved_x, moved_y)
             if traveled > 1e-6:
@@ -182,6 +186,7 @@ class EnemyCombat:
                 cycle = 4 * enemy.WALK_FRAME_DISTANCE
                 enemy.walk_distance = ((previous_walk or 0.0) + traveled) % cycle
             return None
+        enemy.pass_side = 0
         if enemy.attack_cooldown > 0:
             return None
         if elapsed is None:
@@ -197,6 +202,38 @@ class EnemyCombat:
         flight_time = elapsed - enemy.AIM_TIME
         enemy.attack_cooldown = max(0.0, self.REATTACK_DELAY - flight_time)
         return Bullet(enemy.x, enemy.y, dx, dy, self.RANGE), flight_time
+
+    def _chase_direction(self, world: World, enemy: Enemy,
+                         dx: float, dy: float, step: float) -> tuple[float, float]:
+        side_x, side_y = -dy, dx
+        nearest_ahead = self.PASS_LOOKAHEAD
+        pass_side = 0
+        for other in world.enemies:
+            if other is enemy or not other.alive:
+                continue
+            offset_x, offset_y = other.x - enemy.x, other.y - enemy.y
+            ahead = offset_x * dx + offset_y * dy
+            sideways = offset_x * side_x + offset_y * side_y
+            if 0 <= ahead < nearest_ahead and abs(sideways) < self.PASS_CLEARANCE:
+                nearest_ahead = ahead
+                pass_side = -1 if sideways > 0 else 1
+
+        if pass_side:
+            preferred = enemy.pass_side or pass_side
+            for side in (preferred, -preferred):
+                sx, sy = side * side_x, side * side_y
+                if not world.can_enemy_stand(enemy, enemy.x + sx * self.PASS_CLEARANCE,
+                                             enemy.y + sy * self.PASS_CLEARANCE):
+                    continue
+                # Try wider turns before changing sides in a crowd.
+                for forward, strafe in ((0.6, 0.8), (0.0, 1.0), (-0.6, 0.8)):
+                    vx, vy = forward * dx + strafe * sx, forward * dy + strafe * sy
+                    if world.can_enemy_stand(enemy, enemy.x + vx * step, enemy.y + vy * step):
+                        enemy.pass_side = side
+                        return vx, vy
+        # Keep following in line when there is no room to pass.
+        enemy.pass_side = 0
+        return dx, dy
 
     def _sight_to_player(self, world: World, enemy: Enemy) -> tuple[float, float, float] | None:
         dx, dy = world.player.x - enemy.x, world.player.y - enemy.y

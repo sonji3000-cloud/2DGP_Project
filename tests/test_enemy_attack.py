@@ -1,10 +1,11 @@
 """Regression tests for pursuit, attack timing, and enemy bullet collisions."""
 
 import unittest
-from math import pi
+from itertools import combinations
+from math import hypot, pi
 
 from combat import EnemyCombat, Pistol
-from world import Bullet, Enemy, Player, World
+from world import ENEMY_RADIUS, Bullet, Enemy, Player, World
 
 
 class EnemyAttackTests(unittest.TestCase):
@@ -177,6 +178,46 @@ class EnemyAttackTests(unittest.TestCase):
         self.combat.update(world, 0.05)
         self.assertEqual(enemy.x, position)
         self.assertEqual(enemy.sprite_frame, 9)
+
+    def advance_without_overlap(self, world, frames=100):
+        for _ in range(frames):
+            world.update(0.05)
+            self.combat.update(world, 0.05)
+            for a, b in combinations(world.enemies, 2):
+                self.assertGreaterEqual(hypot(a.x - b.x, a.y - b.y), 2 * ENEMY_RADIUS)
+
+    def test_group_spreads_sideways_to_reach_aiming_range(self):
+        soldiers = [Enemy(x, 3.5) for x in (5.8, 6.35, 6.9, 7.45)]
+        world = World(
+            tiles=("############",) + ("#..........#",) * 5 + ("############",),
+            player=Player(2.0, 3.5), enemies=soldiers,
+        )
+        self.advance_without_overlap(world)
+        self.assertGreater(max(e.y for e in soldiers) - min(e.y for e in soldiers), 1.5)
+        for soldier in soldiers:
+            self.assertAlmostEqual(hypot(soldier.x - world.player.x, soldier.y - world.player.y), 3)
+
+    def test_soldiers_follow_in_line_through_a_narrow_door(self):
+        soldiers = [Enemy(x, 1.5) for x in (6.0, 6.6, 7.2)]
+        world = World(
+            tiles=("#############", "#....D......#", "#############"),
+            player=Player(1.5, 1.5), enemies=soldiers,
+        )
+        world.player.keys.add("brass")
+        world.open_door(5, 1)
+        self.advance_without_overlap(world)
+        self.assertLess(soldiers[0].x, 5)
+        self.assertTrue(all(e.x < 6 and e.y == 1.5 for e in soldiers))
+
+    def test_live_soldiers_block_each_other_but_corpses_do_not(self):
+        world = self.make_world()
+        blocker = Enemy(4.25, 1.5)
+        world.enemies.append(blocker)
+        world.move_enemy(self.enemy, -2, 0)
+        self.assertAlmostEqual(self.enemy.x, 4.75)
+        world.damage_enemy(blocker, 100)
+        world.move_enemy(self.enemy, -1, 0)
+        self.assertAlmostEqual(self.enemy.x, 3.75)
 
 
 if __name__ == "__main__":

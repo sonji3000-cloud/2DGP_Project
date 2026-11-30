@@ -75,6 +75,7 @@ class Enemy:
     attack_elapsed: float | None = None
     attack_cooldown: float = 0.0
     walk_distance: float | None = None
+    pass_side: int = 0
 
     @property
     def alive(self) -> bool:
@@ -228,12 +229,26 @@ class World:
     def move_enemy(self, enemy: Enemy, dx: float, dy: float) -> None:
         self._move_actor(enemy, dx, dy, ENEMY_RADIUS)
 
+    def can_enemy_stand(self, enemy: Enemy, x: float, y: float) -> bool:
+        if not self._can_stand(x, y, ENEMY_RADIUS):
+            return False
+        min_gap_squared = (2 * ENEMY_RADIUS) ** 2
+        return all(
+            (other.x - x) ** 2 + (other.y - y) ** 2 >= min_gap_squared
+            for other in self.enemies if other is not enemy and other.alive
+        )
+
+    def _can_move_actor(self, actor: Player | Enemy, x: float, y: float, radius: float) -> bool:
+        if isinstance(actor, Enemy):
+            return self.can_enemy_stand(actor, x, y)
+        return self._can_stand(x, y, radius)
+
     def _move_actor(self, actor: Player | Enemy, dx: float, dy: float, radius: float) -> None:
         """Move in small steps and let an unblocked axis slide along walls."""
         steps = max(1, ceil(max(abs(dx), abs(dy)) / (radius / 2)))
         step_x, step_y = dx / steps, dy / steps
         for _ in range(steps):
-            if step_x and self._can_stand(actor.x + step_x, actor.y, radius):
+            if step_x and self._can_move_actor(actor, actor.x + step_x, actor.y, radius):
                 actor.x += step_x
-            if step_y and self._can_stand(actor.x, actor.y + step_y, radius):
+            if step_y and self._can_move_actor(actor, actor.x, actor.y + step_y, radius):
                 actor.y += step_y
