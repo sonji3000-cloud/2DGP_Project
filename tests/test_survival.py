@@ -121,6 +121,7 @@ class SurvivalTests(unittest.TestCase):
             self.waves.update(0.25)
             if self.waves.phase is WavePhase.COMPLETE:
                 break
+            self.assertFalse(any(key.key_id == 'exit' for key in self.world.keys))
             for enemy in self.world.enemies:
                 if enemy.alive:
                     seen[self.waves.number][type(enemy)] += 1
@@ -136,6 +137,36 @@ class SurvivalTests(unittest.TestCase):
         self.waves.update(30.0)
         self.assertIs(self.waves.phase, WavePhase.COMPLETE)
         self.assertEqual(self.waves.alive, 0)
+        exit_key, = [key for key in self.world.keys if key.key_id == 'exit']
+        x, y = self.world.last_defeat_position
+        self.assertLessEqual(hypot(exit_key.x - x, exit_key.y - y), 0.46)
+        self.assertFalse(self.waves.escaped)
+
+    def test_escape_requires_crossing_the_unlocked_exit_after_the_final_wave(self):
+        player = self.world.player
+        exit_door, = [door for door in self.world.doors.values() if door.key_id == 'exit']
+        player.keys.update(('brass', 'rifle'))
+        self.world.move_player(1, 0)
+        self.world.move_player(0, -3)
+        self.world.open_door(exit_door.x, exit_door.y)
+        self.assertFalse(exit_door.is_open)
+        self.assertEqual(self.world.message, 'LOCKED - FIND THE EXIT KEY')
+        self.world.move_player(-2, 0)
+        self.assertFalse(self.world.player_at_exit)
+
+        self.waves.phase = WavePhase.COMPLETE
+        self.world.drop_wave_key('exit')
+        self.world.update(0)
+        self.assertIn('exit', player.keys)
+        self.assertFalse(self.waves.escaped)
+        self.world.open_door(exit_door.x, exit_door.y)
+        self.assertTrue(exit_door.is_open)
+        self.assertFalse(self.waves.escaped)
+        self.world.move_player(-0.6, 0)
+        self.assertFalse(self.waves.escaped)  # Still in the doorway.
+        self.world.move_player(-1, 0)
+        self.assertTrue(self.world.player_at_exit)
+        self.assertTrue(self.waves.escaped)
 
     def test_wave_rewards_drop_once_and_unlock_the_corresponding_rooms(self):
         for number, reward, door_tile in ((1, None, None), (2, 'brass', (10, 4)),

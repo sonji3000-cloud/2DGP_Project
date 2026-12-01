@@ -1,14 +1,25 @@
 """Run the PicoStein prototype with Python and Pico2d."""
 
+import argparse
 from math import cos, hypot, sin, tau
+from pathlib import Path
+import sys
 from time import perf_counter
 
 import pico2d as pico
 
 from combat import EnemyCombat, Loadout
+from map_data import (
+    DEFAULT_MAP_PATH,
+    MapData,
+    MapFormatError,
+    default_survival_map,
+    load_map,
+    validate_map,
+)
 from raycast import cast_wall
 from render import HEIGHT, WIDTH, AmmoHud, FirstPersonRenderer, TopDownRenderer
-from survival import SURVIVAL_MAP, WaveDirector
+from survival import WaveDirector
 from world import World
 
 
@@ -33,14 +44,35 @@ def read_input(held: set[int]) -> tuple[bool, set[int]]:
     return True, pressed
 
 
+def resolve_game_map(map_path: str | Path | None = None) -> MapData:
+    if map_path is not None:
+        map_data = load_map(map_path)
+    elif DEFAULT_MAP_PATH.exists():
+        map_data = load_map(DEFAULT_MAP_PATH)
+    else:
+        map_data = default_survival_map()
+
+    report = validate_map(map_data)
+    if not report.can_play:
+        problems = "\n".join(f"- [{issue.severity}] {issue.message}"
+                             for issue in (*report.format_errors, *report.rule_errors))
+        raise MapFormatError(f"맵 검사를 통과하지 못해 게임을 시작할 수 없습니다:\n{problems}")
+    return map_data
+
+
 class Game:
-    def __init__(self) -> None:
+    def __init__(self, map_data: MapData | None = None) -> None:
+        self.map_data = map_data if map_data is not None else resolve_game_map()
         self.held: set[int] = set()
         self._reset_run()
 
     def _reset_run(self) -> None:
-        self.world = World(tiles=SURVIVAL_MAP)
-        self.waves = WaveDirector(self.world)
+        self.world = World.from_map(self.map_data)
+        self.waves = WaveDirector(
+            self.world,
+            spawn_tiles=self.map_data.spawn_tiles,
+            waves=self.map_data.build_waves(),
+        )
         self.loadout = Loadout()
         self.enemy_combat = EnemyCombat()
         self.held.clear()
@@ -71,6 +103,8 @@ class Game:
         player = self.world.player
         previous_x, previous_y = player.x, player.y
         self.update_player(dt)
+        if self.waves.escaped:
+            return player.x - previous_x, player.y - previous_y
         self.world.update(dt)
         self.loadout.pistol.add_ammo(self.world.collect_ammo())
         if self.world.collect_rifle():
@@ -117,7 +151,7 @@ class Game:
                 dt = min(now - last_time, MAX_FRAME_TIME)
                 last_time = now
 
-                if self.world.player.health > 0:
+                if self.world.player.health > 0 and not self.waves.escaped:
                     dx, dy = self._update_play(pressed, dt)
                     top_down_renderer.update_walk(dx, dy)
                     first_person_renderer.update_walk(hypot(dx, dy) if self.first_person else 0.0, dt)
@@ -128,8 +162,8 @@ class Game:
 
                 pico.clear_canvas()
                 player = self.world.player
-                if player.health == 0:
-                    ammo_hud.draw_death_screen()
+                if player.health == 0 or self.waves.escaped:
+                    ammo_hud.draw_result_screen(cleared=self.waves.escaped)
                     pico.update_canvas()
                     continue
 
@@ -141,7 +175,7 @@ class Game:
                 ammo_hud.draw_damage_flash(player)
                 ammo_hud.draw_health(player)
                 ammo_hud.draw(self.loadout)
-                ammo_hud.draw_interactions(self.world)
+                ammo_hud.draw_interactions(self.waves)
                 if not self.first_person:
                     ammo_hud.draw_wave_status(self.waves)
                 pico.update_canvas()
@@ -153,5 +187,23 @@ class Game:
             pico.close_canvas()
 
 
+def parse_args(argv: list[str] | None = None) -> argparse.Namespace:
+    parser = argparse.ArgumentParser(description="PicoStein 게임 실행")
+    parser.add_argument("--map", dest="map_path", default=None,
+                        help="불러올 생존 맵 JSON 파일 경로 (기본값: maps/survival.json)")
+    return parser.parse_args(argv)
+
+
+def main(argv: list[str] | None = None) -> int:
+    args = parse_args(argv)
+    try:
+        map_data = resolve_game_map(args.map_path)
+    except MapFormatError as exc:
+        print(str(exc), file=sys.stderr)
+        return 1
+    Game(map_data=map_data).run()
+    return 0
+
+
 if __name__ == "__main__":
-    Game().run()
+    raise SystemExit(main())

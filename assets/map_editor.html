@@ -1,0 +1,1751 @@
+<!DOCTYPE html>
+<html lang="ko">
+<head>
+  <meta charset="UTF-8" />
+  <meta name="viewport" content="width=device-width, initial-scale=1.0" />
+  <title>PicoStein 맵 에디터</title>
+  <style>
+    :root {
+      --bg: #141618;
+      --panel: #1d2024;
+      --panel-alt: #25292f;
+      --border: #333942;
+      --text: #e8e1d1;
+      --muted: #98a0ab;
+      --brass: #ebbc47;
+      --rifle: #84cfff;
+      --exit: #7bde9b;
+      --danger: #ff645b;
+      --warn: #f2a93b;
+      --accent: #3d7a55;
+    }
+
+    * {
+      box-sizing: border-box;
+    }
+
+    html, body {
+      margin: 0;
+      padding: 0;
+      height: 100%;
+      background: var(--bg);
+      color: var(--text);
+      font-family: "Malgun Gothic", "Segoe UI", system-ui, sans-serif;
+      font-size: 13px;
+      user-select: none;
+      overflow: hidden;
+    }
+
+    .app {
+      display: grid;
+      grid-template-rows: 48px 1fr 164px;
+      grid-template-columns: 1fr 276px;
+      grid-template-areas:
+        "toolbar toolbar"
+        "stage sidebar"
+        "bottom bottom";
+      height: 100vh;
+    }
+
+    /* Toolbar */
+    .toolbar {
+      grid-area: toolbar;
+      display: flex;
+      align-items: center;
+      gap: 6px;
+      padding: 0 12px;
+      background: var(--panel);
+      border-bottom: 1px solid var(--border);
+      overflow-x: auto;
+    }
+
+    .brand {
+      font-weight: 700;
+      letter-spacing: 0.4px;
+      color: var(--brass);
+      margin-right: 6px;
+      white-space: nowrap;
+    }
+
+    .sep {
+      width: 1px;
+      height: 22px;
+      background: var(--border);
+      margin: 0 4px;
+      flex-shrink: 0;
+    }
+
+    select, button, input[type="text"] {
+      background: var(--panel-alt);
+      color: var(--text);
+      border: 1px solid var(--border);
+      border-radius: 5px;
+      padding: 5px 9px;
+      font-size: 12px;
+      font-family: inherit;
+    }
+
+    button {
+      cursor: pointer;
+      white-space: nowrap;
+      transition: background 0.12s, border-color 0.12s;
+    }
+
+    button:hover:not(:disabled) {
+      background: #2f353d;
+      border-color: #55606e;
+    }
+
+    button:disabled {
+      opacity: 0.45;
+      cursor: not-allowed;
+    }
+
+    button.primary {
+      background: #29593c;
+      border-color: #469966;
+      color: #eefbf2;
+      font-weight: 600;
+    }
+
+    button.primary:hover:not(:disabled) {
+      background: #336e4b;
+    }
+
+    button.active {
+      background: #354759;
+      border-color: var(--rifle);
+      color: var(--rifle);
+    }
+
+    button.danger-btn {
+      margin-left: auto;
+      border-color: #5a3434;
+      color: #f4a49f;
+    }
+
+    button.danger-btn:hover:not(:disabled) {
+      background: #472525;
+      border-color: var(--danger);
+    }
+
+    /* Stage */
+    .stage {
+      grid-area: stage;
+      position: relative;
+      display: flex;
+      align-items: center;
+      justify-content: center;
+      background: #101214;
+      overflow: auto;
+      padding: 16px;
+    }
+
+    #gridCanvas {
+      display: block;
+      cursor: crosshair;
+      box-shadow: 0 10px 28px rgba(0, 0, 0, 0.45);
+      border-radius: 4px;
+    }
+
+    .toast {
+      position: absolute;
+      top: 12px;
+      left: 50%;
+      transform: translateX(-50%);
+      background: rgba(24, 28, 32, 0.95);
+      border: 1px solid var(--border);
+      color: var(--text);
+      padding: 7px 14px;
+      border-radius: 6px;
+      font-size: 12px;
+      box-shadow: 0 6px 18px rgba(0, 0, 0, 0.4);
+      opacity: 0;
+      pointer-events: none;
+      transition: opacity 0.18s;
+      z-index: 20;
+    }
+
+    .toast.show {
+      opacity: 1;
+    }
+
+    .toast.error {
+      border-color: var(--danger);
+      color: #ffb8b3;
+    }
+
+    .toast.ok {
+      border-color: var(--exit);
+      color: #cef5da;
+    }
+
+    /* Sidebar */
+    .sidebar {
+      grid-area: sidebar;
+      background: var(--panel);
+      border-left: 1px solid var(--border);
+      padding: 10px 12px;
+      overflow-y: auto;
+      display: flex;
+      flex-direction: column;
+      gap: 12px;
+    }
+
+    .section-title {
+      font-size: 11px;
+      font-weight: 700;
+      color: var(--muted);
+      letter-spacing: 0.5px;
+      text-transform: uppercase;
+      margin-bottom: 6px;
+    }
+
+    .palette {
+      display: grid;
+      grid-template-columns: 1fr 1fr;
+      gap: 5px;
+    }
+
+    .tool-btn {
+      display: flex;
+      align-items: center;
+      gap: 6px;
+      padding: 6px 7px;
+      text-align: left;
+      background: var(--panel-alt);
+      border: 1px solid var(--border);
+      border-radius: 5px;
+      font-size: 12px;
+    }
+
+    .tool-btn.selected {
+      background: #2e3844;
+      border-color: var(--brass);
+      box-shadow: inset 0 0 0 1px rgba(235, 188, 71, 0.45);
+    }
+
+    .tool-btn.full {
+      grid-column: span 2;
+    }
+
+    .swatch {
+      width: 18px;
+      height: 18px;
+      border-radius: 3px;
+      display: inline-flex;
+      align-items: center;
+      justify-content: center;
+      font-weight: 700;
+      font-size: 11px;
+      font-family: Consolas, monospace;
+      flex-shrink: 0;
+      border: 1px solid rgba(255, 255, 255, 0.2);
+    }
+
+    .tool-label {
+      flex: 1;
+      overflow: hidden;
+      text-overflow: ellipsis;
+    }
+
+    .kbd {
+      font-family: Consolas, monospace;
+      font-size: 10px;
+      color: var(--muted);
+      background: #17191c;
+      border: 1px solid #30363f;
+      border-radius: 3px;
+      padding: 1px 4px;
+    }
+
+    .facing-row {
+      display: grid;
+      grid-template-columns: repeat(4, 1fr);
+      gap: 5px;
+    }
+
+    .facing-btn.selected {
+      background: #2f4556;
+      border-color: var(--rifle);
+      color: var(--rifle);
+      font-weight: 700;
+    }
+
+    .summary-card {
+      background: #181b1f;
+      border: 1px solid var(--border);
+      border-radius: 6px;
+      padding: 8px 10px;
+      display: grid;
+      grid-template-columns: 1fr auto;
+      row-gap: 4px;
+      column-gap: 8px;
+      font-size: 12px;
+    }
+
+    .summary-card .val {
+      font-family: Consolas, monospace;
+      font-weight: 600;
+    }
+
+    .hint-box {
+      font-size: 11px;
+      color: var(--muted);
+      line-height: 1.5;
+      background: #181b1f;
+      border: 1px solid var(--border);
+      border-radius: 6px;
+      padding: 7px 9px;
+    }
+
+    /* Bottom panel */
+    .bottom {
+      grid-area: bottom;
+      background: var(--panel);
+      border-top: 1px solid var(--border);
+      display: grid;
+      grid-template-rows: 30px 1fr;
+    }
+
+    .status-bar {
+      display: flex;
+      align-items: center;
+      gap: 14px;
+      padding: 0 12px;
+      background: #181b1f;
+      border-bottom: 1px solid var(--border);
+      font-size: 12px;
+      font-family: Consolas, "Malgun Gothic", monospace;
+    }
+
+    .status-file {
+      margin-left: auto;
+      color: var(--brass);
+    }
+
+    .issues-wrap {
+      overflow-y: auto;
+      padding: 6px 12px;
+      display: flex;
+      flex-direction: column;
+      gap: 4px;
+    }
+
+    .issue-item {
+      display: flex;
+      align-items: center;
+      gap: 8px;
+      padding: 5px 8px;
+      border-radius: 5px;
+      background: #1a1d21;
+      border: 1px solid var(--border);
+      cursor: pointer;
+      transition: background 0.1s, border-color 0.1s;
+    }
+
+    .issue-item:hover {
+      background: #252a30;
+      border-color: #55606e;
+    }
+
+    .issue-item.selected {
+      border-color: var(--brass);
+      background: #2a2820;
+    }
+
+    .badge {
+      font-size: 11px;
+      font-weight: 700;
+      padding: 1px 6px;
+      border-radius: 4px;
+      white-space: nowrap;
+    }
+
+    .badge.format {
+      background: rgba(255, 100, 91, 0.22);
+      color: #ff9c96;
+      border: 1px solid rgba(255, 100, 91, 0.5);
+    }
+
+    .badge.rule {
+      background: rgba(240, 120, 68, 0.22);
+      color: #ffbd96;
+      border: 1px solid rgba(240, 120, 68, 0.5);
+    }
+
+    .badge.warning {
+      background: rgba(242, 169, 59, 0.2);
+      color: #ffd787;
+      border: 1px solid rgba(242, 169, 59, 0.45);
+    }
+
+    .badge.ok {
+      background: rgba(123, 222, 155, 0.18);
+      color: var(--exit);
+      border: 1px solid rgba(123, 222, 155, 0.45);
+    }
+
+    .issue-count {
+      margin-left: auto;
+      font-family: Consolas, monospace;
+      color: var(--muted);
+      font-size: 11px;
+    }
+
+    /* Modal */
+    .modal-backdrop {
+      position: fixed;
+      inset: 0;
+      background: rgba(0, 0, 0, 0.65);
+      display: none;
+      align-items: center;
+      justify-content: center;
+      z-index: 50;
+    }
+
+    .modal-backdrop.open {
+      display: flex;
+    }
+
+    .modal {
+      width: min(460px, 92vw);
+      background: var(--panel);
+      border: 1px solid var(--border);
+      border-radius: 8px;
+      padding: 16px;
+      box-shadow: 0 18px 40px rgba(0, 0, 0, 0.6);
+    }
+
+    .modal h3 {
+      margin: 0 0 8px 0;
+      font-size: 15px;
+      color: var(--brass);
+    }
+
+    .modal p {
+      margin: 0 0 10px 0;
+      color: var(--text);
+      line-height: 1.5;
+    }
+
+    .modal ul {
+      margin: 0 0 12px 0;
+      padding-left: 18px;
+      max-height: 180px;
+      overflow-y: auto;
+      color: #ffbd96;
+      line-height: 1.5;
+    }
+
+    .modal input[type="text"] {
+      width: 100%;
+      padding: 7px 9px;
+      margin-bottom: 12px;
+      font-size: 13px;
+    }
+
+    .modal-actions {
+      display: flex;
+      justify-content: flex-end;
+      gap: 8px;
+    }
+
+    .modal.wide {
+      width: min(820px, 95vw);
+      max-height: 88vh;
+      display: flex;
+      flex-direction: column;
+      gap: 10px;
+    }
+
+    .wave-header {
+      display: flex;
+      align-items: center;
+      justify-content: space-between;
+      gap: 12px;
+    }
+
+    .wave-summary {
+      font-family: Consolas, "Malgun Gothic", monospace;
+      font-size: 12px;
+      color: var(--muted);
+    }
+
+    .wave-table-wrap {
+      overflow-y: auto;
+      max-height: 52vh;
+      border: 1px solid var(--border);
+      border-radius: 6px;
+      background: #171a1e;
+    }
+
+    .wave-table {
+      width: 100%;
+      border-collapse: collapse;
+      font-size: 12px;
+    }
+
+    .wave-table th, .wave-table td {
+      padding: 6px 6px;
+      border-bottom: 1px solid #262b32;
+      text-align: center;
+      white-space: nowrap;
+    }
+
+    .wave-table th {
+      position: sticky;
+      top: 0;
+      background: #20242a;
+      color: var(--muted);
+      font-weight: 600;
+      z-index: 1;
+    }
+
+    .wave-table input[type="number"] {
+      width: 64px;
+      padding: 4px 6px;
+      background: var(--panel-alt);
+      color: var(--text);
+      border: 1px solid var(--border);
+      border-radius: 4px;
+      text-align: right;
+      font-family: Consolas, monospace;
+      font-size: 12px;
+    }
+
+    .wave-table select {
+      padding: 4px 6px;
+      font-size: 12px;
+    }
+
+    .wave-row-actions {
+      display: inline-flex;
+      gap: 4px;
+    }
+
+    .wave-row-actions button {
+      padding: 3px 6px;
+      font-size: 11px;
+    }
+
+    .wave-footer {
+      display: flex;
+      align-items: center;
+      justify-content: space-between;
+      gap: 8px;
+      flex-wrap: wrap;
+    }
+
+    .wave-footer-left {
+      display: flex;
+      gap: 6px;
+    }
+  </style>
+</head>
+<body>
+  <div class="app">
+    <header class="toolbar">
+      <span class="brand">PICOSTEIN MAP EDITOR</span>
+      <select id="mapSelect" title="maps 폴더의 맵 목록"></select>
+      <button id="btnOpen">열기</button>
+      <button id="btnNew">새 맵</button>
+      <div class="sep"></div>
+      <button id="btnSave">저장</button>
+      <button id="btnSaveAs">다른 이름으로 저장</button>
+      <div class="sep"></div>
+      <button id="btnUndo" title="Ctrl+Z">실행 취소</button>
+      <button id="btnRedo" title="Ctrl+Y">다시 실행</button>
+      <div class="sep"></div>
+      <button id="btnValidate">맵 검사</button>
+      <button id="btnWaves" title="W">라운드 설정</button>
+      <button id="btnOverlay" title="V">스폰 범위: 꺼짐</button>
+      <button id="btnPlaytest" class="primary" title="F5">플레이 테스트 (F5)</button>
+      <button id="btnShutdown" class="danger-btn">에디터 종료</button>
+    </header>
+
+    <main class="stage">
+      <div id="toast" class="toast"></div>
+      <canvas id="gridCanvas"></canvas>
+    </main>
+
+    <aside class="sidebar">
+      <div>
+        <div class="section-title">타일 &amp; 배치 도구</div>
+        <div id="palette" class="palette"></div>
+      </div>
+
+      <div>
+        <div class="section-title">플레이어 시작 방향</div>
+        <div id="facingRow" class="facing-row"></div>
+      </div>
+
+      <div>
+        <div class="section-title">맵 상태 요약</div>
+        <div class="summary-card">
+          <span>격자 크기</span><span id="sumSize" class="val">-</span>
+          <span>라운드</span><span id="sumWaves" class="val">-</span>
+          <span>적 등장 후보</span><span id="sumSpawns" class="val">-</span>
+          <span>시작 구역 사각지대</span><span id="sumDead" class="val">-</span>
+          <span>저장 가능</span><span id="sumSave" class="val">-</span>
+          <span>플레이 가능</span><span id="sumPlay" class="val">-</span>
+        </div>
+      </div>
+
+      <div class="hint-box">
+        <strong>조작 안내</strong><br />
+        • 좌클릭/드래그: 선택 도구 배치<br />
+        • 우클릭/드래그: 바닥(`.`) 지우개 / 스폰 제거<br />
+        • 시작점 재클릭: 방향 회전 (`E→N→W→S`)<br />
+        • `W`: 라운드 설정 · `V`: 스폰 범위 표시<br />
+        • `Ctrl+Z` / `Ctrl+Y`: 취소 / 다시 실행<br />
+        • `Ctrl+S`: 저장 · `F5`: 플레이 테스트
+      </div>
+    </aside>
+
+    <section class="bottom">
+      <div class="status-bar">
+        <span id="statusCoord">좌표: -</span>
+        <span id="statusTile">칸: -</span>
+        <span id="statusSpawnInfo"></span>
+        <span id="statusFile" class="status-file">-</span>
+      </div>
+      <div id="issuesList" class="issues-wrap"></div>
+    </section>
+  </div>
+
+  <!-- Save As Modal -->
+  <div id="saveAsModal" class="modal-backdrop">
+    <div class="modal">
+      <h3>다른 이름으로 저장</h3>
+      <p>`maps/` 폴더 기준 파일 이름을 입력하세요. (`.json` 자동 추가)</p>
+      <input id="saveAsInput" type="text" placeholder="예: my_castle.json" />
+      <div class="modal-actions">
+        <button id="saveAsCancel">취소</button>
+        <button id="saveAsConfirm" class="primary">저장</button>
+      </div>
+    </div>
+  </div>
+
+  <!-- Draft Save Confirm Modal -->
+  <div id="draftModal" class="modal-backdrop">
+    <div class="modal">
+      <h3>플레이 규칙 오류 — 초안으로 저장할까요?</h3>
+      <p>아래 규칙 오류가 있어 바로 플레이할 수는 없지만, 작업 중인 초안으로 저장할 수 있습니다.</p>
+      <ul id="draftIssueList"></ul>
+      <div class="modal-actions">
+        <button id="draftCancel">취소</button>
+        <button id="draftConfirm" class="primary">그대로 저장 (초안)</button>
+      </div>
+    </div>
+  </div>
+
+  <!-- Waves Editor Modal -->
+  <div id="wavesModal" class="modal-backdrop">
+    <div class="modal wide">
+      <div class="wave-header">
+        <h3>라운드(웨이브) 설정</h3>
+        <span id="waveSummary" class="wave-summary">-</span>
+      </div>
+      <div class="wave-table-wrap">
+        <table class="wave-table">
+          <thead>
+            <tr>
+              <th>라운드</th>
+              <th>일반병</th>
+              <th>군견</th>
+              <th>베테랑</th>
+              <th>등장 간격(초)</th>
+              <th>동시 상한</th>
+              <th>완료 보상 열쇠</th>
+              <th>순서 / 관리</th>
+            </tr>
+          </thead>
+          <tbody id="waveTableBody"></tbody>
+        </table>
+      </div>
+      <div class="wave-footer">
+        <div class="wave-footer-left">
+          <button id="btnAddWave">+ 라운드 추가</button>
+          <button id="btnResetWaves">기본 7라운드로 초기화</button>
+        </div>
+        <div class="modal-actions">
+          <button id="wavesCancel">취소</button>
+          <button id="wavesApply" class="primary">적용</button>
+        </div>
+      </div>
+    </div>
+  </div>
+
+  <script>
+    const TOOLS = [
+      { id: "#", kind: "tile", label: "벽", key: "1", bg: "#4e5660", fg: "#d9dfe6", symbol: "#" },
+      { id: ".", kind: "tile", label: "바닥", key: "2", bg: "#26292d", fg: "#9ca3af", symbol: "." },
+      { id: "D", kind: "tile", label: "산탄총 방 문", key: "3", bg: "#ad7839", fg: "#fff5dd", symbol: "D" },
+      { id: "L", kind: "tile", label: "StG 44 방 문", key: "4", bg: "#4c83b3", fg: "#eef7ff", symbol: "L" },
+      { id: "X", kind: "tile", label: "출구 문", key: "5", bg: "#3d8e5c", fg: "#ecfff2", symbol: "X" },
+      { id: ">", kind: "tile", label: "탈출 칸", key: "6", bg: "#245739", fg: "#7bde9b", symbol: ">" },
+      { id: "H", kind: "tile", label: "산탄총", key: "7", bg: "#8f3b2e", fg: "#ffd4cc", symbol: "H" },
+      { id: "S", kind: "tile", label: "StG 44", key: "8", bg: "#7d6122", fg: "#ffe79e", symbol: "S" },
+      { id: "A", kind: "tile", label: "산탄 보급", key: "9", bg: "#733734", fg: "#f59d93", symbol: "A" },
+      { id: "M", kind: "tile", label: "구급상자", key: "0", bg: "#2d5c40", fg: "#e9f7ee", symbol: "+" },
+      { id: "P", kind: "tile", label: "권총 탄약", key: "-", bg: "#4d6134", fg: "#ebbc47", symbol: "P" },
+      { id: "START", kind: "start", label: "플레이어 시작점", key: "Q", bg: "#285869", fg: "#aef0ff", symbol: "▶", full: true },
+      { id: "SPAWN", kind: "spawn", label: "적 등장 지점 (토글)", key: "E", bg: "#6b2f54", fg: "#ffbae4", symbol: "★", full: true },
+    ];
+
+    const TILE_NAMES = {
+      "#": "벽",
+      ".": "바닥",
+      "D": "산탄총 방 문 (황동 열쇠)",
+      "L": "StG 44 방 문 (소총실 열쇠)",
+      "X": "출구 문 (탈출 열쇠)",
+      ">": "탈출 칸",
+      "H": "산탄총",
+      "S": "StG 44",
+      "A": "산탄 보급품",
+      "M": "구급상자 (+25 HP)",
+      "P": "권총 탄약 (+8)",
+    };
+
+    const FACINGS = [
+      { id: "N", label: "북 (N)" },
+      { id: "E", label: "동 (E)" },
+      { id: "S", label: "남 (S)" },
+      { id: "W", label: "서 (W)" },
+    ];
+
+    const FACING_RAD = { E: 0, N: -Math.PI / 2, W: Math.PI, S: Math.PI / 2 };
+
+    const appState = {
+      data: null,
+      selectedTool: "#",
+      overlayOn: false,
+      hoverTile: null,
+      spawnPreview: null,
+      highlightedTiles: [],
+      selectedIssueIdx: -1,
+      dragMode: null, // "paint" | "erase" | null
+      pendingChanges: new Map(), // key "x,y" -> {x, y, tile}
+      pendingErases: new Map(),  // key "x,y" -> {x, y}
+      cellSize: 34,
+      marginLeft: 30,
+      marginTop: 14,
+      marginRight: 14,
+      marginBottom: 26,
+      pendingSavePath: null,
+      editingWaves: [],
+    };
+
+    const canvas = document.getElementById("gridCanvas");
+    const ctx = canvas.getContext("2d");
+
+    let toastTimer = null;
+    function showToast(msg, kind = "") {
+      const el = document.getElementById("toast");
+      el.textContent = msg;
+      el.className = "toast show" + (kind ? " " + kind : "");
+      clearTimeout(toastTimer);
+      toastTimer = setTimeout(() => { el.className = "toast"; }, 2600);
+    }
+
+    async function api(url, options = {}) {
+      const res = await fetch(url, {
+        headers: { "Content-Type": "application/json" },
+        ...options,
+      });
+      const json = await res.json();
+      if (!res.ok) {
+        throw new Error(json.error || `요청 실패 (${res.status})`);
+      }
+      return json;
+    }
+
+    function getTool(id) {
+      return TOOLS.find(t => t.id === id) || TOOLS[0];
+    }
+
+    function buildPalette() {
+      const root = document.getElementById("palette");
+      root.innerHTML = "";
+      for (const tool of TOOLS) {
+        const btn = document.createElement("button");
+        btn.className = "tool-btn" + (tool.full ? " full" : "") + (appState.selectedTool === tool.id ? " selected" : "");
+        btn.dataset.tool = tool.id;
+        btn.innerHTML = `
+          <span class="swatch" style="background:${tool.bg};color:${tool.fg}">${tool.symbol}</span>
+          <span class="tool-label">${tool.label}</span>
+          <span class="kbd">${tool.key}</span>
+        `;
+        btn.addEventListener("click", () => selectTool(tool.id));
+        root.appendChild(btn);
+      }
+    }
+
+    function selectTool(id) {
+      appState.selectedTool = id;
+      for (const btn of document.querySelectorAll(".tool-btn")) {
+        btn.classList.toggle("selected", btn.dataset.tool === id);
+      }
+    }
+
+    function buildFacingButtons() {
+      const row = document.getElementById("facingRow");
+      row.innerHTML = "";
+      for (const f of FACINGS) {
+        const btn = document.createElement("button");
+        btn.className = "facing-btn";
+        btn.dataset.facing = f.id;
+        btn.textContent = f.label;
+        btn.addEventListener("click", async () => {
+          try {
+            const st = await api("/api/facing", { method: "POST", body: JSON.stringify({ facing: f.id }) });
+            applyState(st);
+          } catch (err) {
+            showToast(err.message, "error");
+          }
+        });
+        row.appendChild(btn);
+      }
+    }
+
+    function applyState(state) {
+      appState.data = state;
+      appState.highlightedTiles = [];
+      appState.selectedIssueIdx = -1;
+      updateChrome();
+      resizeCanvas();
+      draw();
+      if (appState.overlayOn && appState.hoverTile) {
+        requestSpawnPreview(appState.hoverTile.x, appState.hoverTile.y);
+      }
+    }
+
+    function updateChrome() {
+      const st = appState.data;
+      if (!st) return;
+
+      document.getElementById("btnUndo").disabled = !st.can_undo;
+      document.getElementById("btnRedo").disabled = !st.can_redo;
+
+      const select = document.getElementById("mapSelect");
+      const currentVal = st.path;
+      select.innerHTML = "";
+      for (const m of st.maps) {
+        const opt = document.createElement("option");
+        opt.value = m;
+        opt.textContent = m;
+        if (m === currentVal) opt.selected = true;
+        select.appendChild(opt);
+      }
+
+      const dirtyMark = st.dirty ? " *" : "";
+      document.getElementById("statusFile").textContent = `${st.path}${dirtyMark}`;
+      document.title = `PicoStein 맵 에디터 — ${st.path}${dirtyMark}`;
+
+      const facing = st.map.player_start.facing;
+      for (const btn of document.querySelectorAll(".facing-btn")) {
+        btn.classList.toggle("selected", btn.dataset.facing === facing);
+      }
+
+      const v = st.validation;
+      const waves = st.map.waves || [];
+      const totalEnemies = waves.reduce((sum, w) => sum + w.soldiers + w.dogs + w.veterans, 0);
+      document.getElementById("btnWaves").textContent = `라운드 설정 (${waves.length})`;
+      document.getElementById("sumSize").textContent = `${st.width} × ${st.height}`;
+      document.getElementById("sumWaves").textContent = `${waves.length}R · ${totalEnemies}명`;
+      document.getElementById("sumSpawns").textContent = `${st.map.spawn_tiles.length}곳`;
+      const deadEl = document.getElementById("sumDead");
+      deadEl.textContent = `${v.dead_spots.length}칸`;
+      deadEl.style.color = v.dead_spots.length > 0 ? "var(--warn)" : "var(--exit)";
+
+      const saveEl = document.getElementById("sumSave");
+      saveEl.textContent = v.can_save ? "가능" : "차단(형식 오류)";
+      saveEl.style.color = v.can_save ? "var(--exit)" : "var(--danger)";
+
+      const playEl = document.getElementById("sumPlay");
+      playEl.textContent = v.can_play ? "가능" : "불가";
+      playEl.style.color = v.can_play ? "var(--exit)" : "var(--danger)";
+
+      renderIssues(v);
+    }
+
+    function renderIssues(validation) {
+      const list = document.getElementById("issuesList");
+      list.innerHTML = "";
+      if (!validation.issues.length) {
+        const ok = document.createElement("div");
+        ok.className = "issue-item";
+        ok.innerHTML = `<span class="badge ok">정상</span><span>모든 형식·잠금·스폰 검사를 통과했습니다. 바로 저장 및 플레이 테스트가 가능합니다.</span>`;
+        list.appendChild(ok);
+        return;
+      }
+
+      const labels = { format: "형식 오류", rule: "규칙 오류", warning: "경고" };
+      validation.issues.forEach((issue, idx) => {
+        const row = document.createElement("div");
+        row.className = "issue-item" + (idx === appState.selectedIssueIdx ? " selected" : "");
+        const tileHint = issue.tiles.length ? `${issue.tiles.length}칸 강조` : "";
+        row.innerHTML = `
+          <span class="badge ${issue.severity}">${labels[issue.severity] || issue.severity}</span>
+          <span>${issue.message}</span>
+          <span class="issue-count">${tileHint}</span>
+        `;
+        row.addEventListener("click", () => {
+          if (appState.selectedIssueIdx === idx) {
+            appState.selectedIssueIdx = -1;
+            appState.highlightedTiles = [];
+          } else {
+            appState.selectedIssueIdx = idx;
+            appState.highlightedTiles = issue.tiles;
+          }
+          renderIssues(validation);
+          draw();
+        });
+        list.appendChild(row);
+      });
+    }
+
+    function resizeCanvas() {
+      const st = appState.data;
+      if (!st) return;
+      const stage = document.querySelector(".stage");
+      const availW = Math.max(360, stage.clientWidth - 40 - appState.marginLeft - appState.marginRight);
+      const availH = Math.max(240, stage.clientHeight - 40 - appState.marginTop - appState.marginBottom);
+      const cell = Math.max(20, Math.min(44, Math.floor(Math.min(availW / st.width, availH / st.height))));
+      appState.cellSize = cell;
+
+      const cssW = appState.marginLeft + st.width * cell + appState.marginRight;
+      const cssH = appState.marginTop + st.height * cell + appState.marginBottom;
+      const dpr = window.devicePixelRatio || 1;
+      canvas.width = Math.round(cssW * dpr);
+      canvas.height = Math.round(cssH * dpr);
+      canvas.style.width = `${cssW}px`;
+      canvas.style.height = `${cssH}px`;
+      ctx.setTransform(dpr, 0, 0, dpr, 0, 0);
+    }
+
+    // Game coordinate (x, y with y=0 at bottom) -> canvas top-left pixel of that tile.
+    function tileToPixel(x, y) {
+      const st = appState.data;
+      const rowFromTop = st.height - 1 - y;
+      return {
+        px: appState.marginLeft + x * appState.cellSize,
+        py: appState.marginTop + rowFromTop * appState.cellSize,
+      };
+    }
+
+    function pixelToTile(clientX, clientY) {
+      const st = appState.data;
+      if (!st) return null;
+      const rect = canvas.getBoundingClientRect();
+      const cx = clientX - rect.left - appState.marginLeft;
+      const cy = clientY - rect.top - appState.marginTop;
+      const gx = Math.floor(cx / appState.cellSize);
+      const rowFromTop = Math.floor(cy / appState.cellSize);
+      const gy = st.height - 1 - rowFromTop;
+      if (gx < 0 || gx >= st.width || gy < 0 || gy >= st.height) return null;
+      return { x: gx, y: gy };
+    }
+
+    function effectiveTile(x, y) {
+      const key = `${x},${y}`;
+      if (appState.pendingChanges.has(key)) return appState.pendingChanges.get(key).tile;
+      if (appState.pendingErases.has(key)) return ".";
+      const st = appState.data;
+      const rowFromTop = st.height - 1 - y;
+      return st.map.tiles[rowFromTop][x];
+    }
+
+    function drawTile(x, y, tile) {
+      const { px, py } = tileToPixel(x, y);
+      const s = appState.cellSize;
+
+      if (tile === "#") {
+        ctx.fillStyle = "#48505a";
+        ctx.fillRect(px, py, s, s);
+        ctx.fillStyle = "#565f6b";
+        ctx.fillRect(px + 1, py + 1, s - 2, Math.floor(s * 0.45));
+        ctx.strokeStyle = "#2b3036";
+        ctx.lineWidth = 1;
+        ctx.strokeRect(px + 0.5, py + 0.5, s - 1, s - 1);
+        return;
+      }
+
+      // Base floor
+      ctx.fillStyle = (x + y) % 2 === 0 ? "#202327" : "#24272c";
+      ctx.fillRect(px, py, s, s);
+      ctx.strokeStyle = "#2e333a";
+      ctx.lineWidth = 1;
+      ctx.strokeRect(px + 0.5, py + 0.5, s - 1, s - 1);
+
+      if (tile === ".") return;
+
+      const styles = {
+        D: { bg: "#ad7839", border: "#ebbc47", fg: "#fff7e0", text: "D" },
+        L: { bg: "#4a7fa8", border: "#84cfff", fg: "#f0f9ff", text: "L" },
+        X: { bg: "#378556", border: "#7bde9b", fg: "#ecfff2", text: "X" },
+        ">": { bg: "#1c4a31", border: "#7bde9b", fg: "#7bde9b", text: ">" },
+        H: { bg: "#8f3b2e", border: "#f06954", fg: "#ffe2dc", text: "H" },
+        S: { bg: "#7d6122", border: "#ebbc47", fg: "#fff0bf", text: "S" },
+        A: { bg: "#6b312f", border: "#f06954", fg: "#ffd4cc", text: "A" },
+        M: { bg: "#2b5e40", border: "#90d9a8", fg: "#f2fff6", text: "+" },
+        P: { bg: "#4c6134", border: "#c5d98a", fg: "#ebbc47", text: "P" },
+      };
+
+      const st = styles[tile];
+      if (!st) return;
+
+      const isDoor = tile === "D" || tile === "L" || tile === "X" || tile === ">";
+      const inset = isDoor ? 2 : Math.max(4, Math.floor(s * 0.16));
+      ctx.fillStyle = st.bg;
+      ctx.fillRect(px + inset, py + inset, s - inset * 2, s - inset * 2);
+      ctx.strokeStyle = st.border;
+      ctx.lineWidth = isDoor ? 2 : 1.5;
+      ctx.strokeRect(px + inset + 0.5, py + inset + 0.5, s - inset * 2 - 1, s - inset * 2 - 1);
+
+      ctx.fillStyle = st.fg;
+      ctx.font = `bold ${Math.max(11, Math.floor(s * 0.44))}px Consolas, monospace`;
+      ctx.textAlign = "center";
+      ctx.textBaseline = "middle";
+      ctx.fillText(st.text, px + s / 2, py + s / 2 + 1);
+    }
+
+    function draw() {
+      const st = appState.data;
+      if (!st) return;
+      const s = appState.cellSize;
+      const cssW = appState.marginLeft + st.width * s + appState.marginRight;
+      const cssH = appState.marginTop + st.height * s + appState.marginBottom;
+
+      ctx.fillStyle = "#141618";
+      ctx.fillRect(0, 0, cssW, cssH);
+
+      // Tiles
+      for (let y = 0; y < st.height; y++) {
+        for (let x = 0; x < st.width; x++) {
+          drawTile(x, y, effectiveTile(x, y));
+        }
+      }
+
+      // Dead spots overlay when Spawn Range mode is ON
+      if (appState.overlayOn && st.validation.dead_spots.length) {
+        ctx.fillStyle = "rgba(242, 130, 50, 0.24)";
+        ctx.strokeStyle = "rgba(242, 169, 59, 0.65)";
+        ctx.lineWidth = 1;
+        for (const [dx, dy] of st.validation.dead_spots) {
+          const { px, py } = tileToPixel(dx, dy);
+          ctx.fillRect(px + 1, py + 1, s - 2, s - 2);
+          ctx.beginPath();
+          ctx.moveTo(px + 3, py + s - 3);
+          ctx.lineTo(px + s - 3, py + 3);
+          ctx.stroke();
+        }
+      }
+
+      // Spawn range rings & sightlines around hovered tile
+      if (appState.overlayOn && appState.hoverTile && appState.spawnPreview && !appState.spawnPreview.blocked) {
+        const hx = appState.hoverTile.x;
+        const hy = appState.hoverTile.y;
+        const { px, py } = tileToPixel(hx, hy);
+        const cx = px + s / 2;
+        const cy = py + s / 2;
+        const minR = (appState.spawnPreview.min_distance || 3.4) * s;
+        const maxR = (appState.spawnPreview.max_distance || 6.0) * s;
+
+        ctx.save();
+        ctx.beginPath();
+        ctx.rect(appState.marginLeft, appState.marginTop, st.width * s, st.height * s);
+        ctx.clip();
+
+        ctx.setLineDash([5, 4]);
+        ctx.strokeStyle = "rgba(255, 100, 91, 0.7)";
+        ctx.lineWidth = 1.5;
+        ctx.beginPath();
+        ctx.arc(cx, cy, minR, 0, Math.PI * 2);
+        ctx.stroke();
+
+        ctx.strokeStyle = "rgba(132, 207, 255, 0.75)";
+        ctx.beginPath();
+        ctx.arc(cx, cy, maxR, 0, Math.PI * 2);
+        ctx.stroke();
+        ctx.setLineDash([]);
+
+        // Sightlines to valid spawns
+        ctx.strokeStyle = "rgba(123, 222, 155, 0.85)";
+        ctx.lineWidth = 2;
+        for (const [sx, sy] of appState.spawnPreview.valid_spawns) {
+          const sp = tileToPixel(sx, sy);
+          ctx.beginPath();
+          ctx.moveTo(cx, cy);
+          ctx.lineTo(sp.px + s / 2, sp.py + s / 2);
+          ctx.stroke();
+        }
+        ctx.restore();
+      }
+
+      // Spawn markers
+      const validSet = new Set(
+        appState.overlayOn && appState.spawnPreview
+          ? appState.spawnPreview.valid_spawns.map(([x, y]) => `${x},${y}`)
+          : []
+      );
+      st.map.spawn_tiles.forEach(([sx, sy], idx) => {
+        const { px, py } = tileToPixel(sx, sy);
+        const cx = px + s / 2;
+        const cy = py + s / 2;
+        const r = Math.max(8, Math.floor(s * 0.34));
+        const isHit = validSet.has(`${sx},${sy}`);
+
+        ctx.beginPath();
+        ctx.arc(cx, cy, r, 0, Math.PI * 2);
+        ctx.fillStyle = isHit ? "rgba(62, 180, 110, 0.92)" : "rgba(138, 52, 106, 0.88)";
+        ctx.fill();
+        ctx.lineWidth = isHit ? 2.5 : 1.5;
+        ctx.strokeStyle = isHit ? "#b7ffd0" : "#ffbae4";
+        ctx.stroke();
+
+        ctx.fillStyle = "#ffffff";
+        ctx.font = `bold ${Math.max(9, Math.floor(s * 0.31))}px Consolas, monospace`;
+        ctx.textAlign = "center";
+        ctx.textBaseline = "middle";
+        ctx.fillText(String(idx + 1), cx, cy + 0.5);
+      });
+
+      // Player start marker + facing arrow
+      const [psx, psy] = st.map.player_start.tile;
+      if (psx >= 0 && psx < st.width && psy >= 0 && psy < st.height) {
+        const { px, py } = tileToPixel(psx, psy);
+        const cx = px + s / 2;
+        const cy = py + s / 2;
+        const r = Math.max(9, Math.floor(s * 0.37));
+        const rad = FACING_RAD[st.map.player_start.facing] ?? 0;
+
+        ctx.save();
+        ctx.translate(cx, cy);
+        ctx.beginPath();
+        ctx.arc(0, 0, r, 0, Math.PI * 2);
+        ctx.fillStyle = "#22657d";
+        ctx.fill();
+        ctx.lineWidth = 2;
+        ctx.strokeStyle = "#9ef0ff";
+        ctx.stroke();
+
+        ctx.rotate(rad);
+        ctx.beginPath();
+        ctx.moveTo(r * 0.72, 0);
+        ctx.lineTo(-r * 0.42, -r * 0.48);
+        ctx.lineTo(-r * 0.2, 0);
+        ctx.lineTo(-r * 0.42, r * 0.48);
+        ctx.closePath();
+        ctx.fillStyle = "#ffffff";
+        ctx.fill();
+        ctx.restore();
+      }
+
+      // Highlighted issue tiles
+      if (appState.highlightedTiles.length) {
+        ctx.strokeStyle = "#ffda57";
+        ctx.lineWidth = 3;
+        for (const [hx, hy] of appState.highlightedTiles) {
+          if (hx < 0 || hx >= st.width || hy < 0 || hy >= st.height) continue;
+          const { px, py } = tileToPixel(hx, hy);
+          ctx.strokeRect(px + 2, py + 2, s - 4, s - 4);
+        }
+      }
+
+      // Hover cursor box
+      if (appState.hoverTile) {
+        const { px, py } = tileToPixel(appState.hoverTile.x, appState.hoverTile.y);
+        ctx.strokeStyle = "rgba(255, 255, 255, 0.75)";
+        ctx.lineWidth = 1.5;
+        ctx.strokeRect(px + 1, py + 1, s - 2, s - 2);
+      }
+
+      // Axis labels (game coordinates: bottom-left is 0,0)
+      ctx.fillStyle = "#8a929e";
+      ctx.font = "11px Consolas, monospace";
+      ctx.textAlign = "center";
+      ctx.textBaseline = "middle";
+      for (let x = 0; x < st.width; x++) {
+        const lx = appState.marginLeft + x * s + s / 2;
+        const ly = appState.marginTop + st.height * s + 13;
+        ctx.fillText(String(x), lx, ly);
+      }
+      ctx.textAlign = "right";
+      for (let y = 0; y < st.height; y++) {
+        const rowFromTop = st.height - 1 - y;
+        const ly = appState.marginTop + rowFromTop * s + s / 2;
+        ctx.fillText(String(y), appState.marginLeft - 6, ly);
+      }
+    }
+
+    let previewAbort = null;
+    async function requestSpawnPreview(x, y) {
+      if (previewAbort) previewAbort.abort();
+      previewAbort = new AbortController();
+      try {
+        const res = await fetch(`/api/spawn_preview?x=${x}&y=${y}`, { signal: previewAbort.signal });
+        if (!res.ok) return;
+        appState.spawnPreview = await res.json();
+        updateHoverStatus();
+        draw();
+      } catch (_) {
+        // Ignored when aborted by fast mouse movement
+      }
+    }
+
+    function updateHoverStatus() {
+      const coordEl = document.getElementById("statusCoord");
+      const tileEl = document.getElementById("statusTile");
+      const spawnEl = document.getElementById("statusSpawnInfo");
+      if (!appState.hoverTile || !appState.data) {
+        coordEl.textContent = "좌표: -";
+        tileEl.textContent = "칸: -";
+        spawnEl.textContent = "";
+        return;
+      }
+      const { x, y } = appState.hoverTile;
+      const ch = effectiveTile(x, y);
+      const isStart = appState.data.map.player_start.tile[0] === x && appState.data.map.player_start.tile[1] === y;
+      const spawnIdx = appState.data.map.spawn_tiles.findIndex(([sx, sy]) => sx === x && sy === y);
+      const extras = [];
+      if (isStart) extras.push(`시작점(${appState.data.map.player_start.facing})`);
+      if (spawnIdx >= 0) extras.push(`등장 후보 #${spawnIdx + 1}`);
+      coordEl.textContent = `좌표: (${x}, ${y})`;
+      tileEl.textContent = `칸: '${ch}' ${TILE_NAMES[ch] || ""}${extras.length ? " · " + extras.join(", ") : ""}`;
+
+      if (appState.overlayOn && appState.spawnPreview && !appState.spawnPreview.blocked) {
+        const count = appState.spawnPreview.valid_spawns.length;
+        spawnEl.textContent = `유효 스폰: ${count}곳`;
+        spawnEl.style.color = count > 0 ? "var(--exit)" : "var(--warn)";
+      } else {
+        spawnEl.textContent = "";
+      }
+    }
+
+    function recordStrokeTile(tile) {
+      const key = `${tile.x},${tile.y}`;
+      if (appState.dragMode === "paint") {
+        appState.pendingChanges.set(key, { x: tile.x, y: tile.y, tile: appState.selectedTool });
+      } else if (appState.dragMode === "erase") {
+        appState.pendingErases.set(key, { x: tile.x, y: tile.y });
+      }
+    }
+
+    async function flushDrag() {
+      const mode = appState.dragMode;
+      appState.dragMode = null;
+      if (mode === "paint" && appState.pendingChanges.size > 0) {
+        const changes = Array.from(appState.pendingChanges.values());
+        appState.pendingChanges.clear();
+        try {
+          const st = await api("/api/paint", { method: "POST", body: JSON.stringify({ changes }) });
+          applyState(st);
+        } catch (err) {
+          showToast(err.message, "error");
+          draw();
+        }
+      } else if (mode === "erase" && appState.pendingErases.size > 0) {
+        const coords = Array.from(appState.pendingErases.values());
+        appState.pendingErases.clear();
+        try {
+          const st = await api("/api/erase", { method: "POST", body: JSON.stringify({ coords }) });
+          applyState(st);
+        } catch (err) {
+          showToast(err.message, "error");
+          draw();
+        }
+      } else {
+        appState.pendingChanges.clear();
+        appState.pendingErases.clear();
+      }
+    }
+
+    canvas.addEventListener("contextmenu", e => e.preventDefault());
+
+    canvas.addEventListener("pointerdown", async e => {
+      const tile = pixelToTile(e.clientX, e.clientY);
+      if (!tile) return;
+
+      if (e.button === 2) {
+        appState.dragMode = "erase";
+        appState.pendingErases.clear();
+        recordStrokeTile(tile);
+        draw();
+        return;
+      }
+
+      if (e.button !== 0) return;
+
+      const tool = getTool(appState.selectedTool);
+      if (tool.kind === "start") {
+        try {
+          const st = await api("/api/player_start", { method: "POST", body: JSON.stringify(tile) });
+          applyState(st);
+        } catch (err) {
+          showToast(err.message, "error");
+        }
+        return;
+      }
+
+      if (tool.kind === "spawn") {
+        try {
+          const st = await api("/api/toggle_spawn", { method: "POST", body: JSON.stringify(tile) });
+          applyState(st);
+        } catch (err) {
+          showToast(err.message, "error");
+        }
+        return;
+      }
+
+      // Tile tool: drag-paint supported for wall/floor, single click for items/doors.
+      const draggable = tool.id === "#" || tool.id === ".";
+      if (draggable) {
+        appState.dragMode = "paint";
+        appState.pendingChanges.clear();
+        recordStrokeTile(tile);
+        draw();
+      } else {
+        try {
+          const st = await api("/api/paint", {
+            method: "POST",
+            body: JSON.stringify({ changes: [{ x: tile.x, y: tile.y, tile: tool.id }] }),
+          });
+          applyState(st);
+        } catch (err) {
+          showToast(err.message, "error");
+        }
+      }
+    });
+
+    canvas.addEventListener("pointermove", e => {
+      const tile = pixelToTile(e.clientX, e.clientY);
+      const changed = (
+        (tile === null && appState.hoverTile !== null) ||
+        (tile !== null && (!appState.hoverTile || appState.hoverTile.x !== tile.x || appState.hoverTile.y !== tile.y))
+      );
+      if (!changed) return;
+
+      appState.hoverTile = tile;
+      if (tile && appState.dragMode) {
+        recordStrokeTile(tile);
+      }
+      updateHoverStatus();
+      draw();
+      if (appState.overlayOn && tile && !appState.dragMode) {
+        requestSpawnPreview(tile.x, tile.y);
+      }
+    });
+
+    canvas.addEventListener("pointerleave", () => {
+      appState.hoverTile = null;
+      appState.spawnPreview = null;
+      updateHoverStatus();
+      draw();
+    });
+
+    window.addEventListener("pointerup", () => {
+      if (appState.dragMode) flushDrag();
+    });
+
+    // Save workflow (format block vs draft confirm)
+    async function performSave(path = null, allowDraft = false) {
+      try {
+        const res = await api("/api/save", {
+          method: "POST",
+          body: JSON.stringify({ path, allow_draft: allowDraft }),
+        });
+        if (res.saved) {
+          applyState(res.state);
+          showToast(`${res.message} (${res.path})`, "ok");
+          return;
+        }
+        if (res.blocked === "format") {
+          showToast(res.message, "error");
+          return;
+        }
+        if (res.needs_draft_confirm) {
+          appState.pendingSavePath = path;
+          const ul = document.getElementById("draftIssueList");
+          ul.innerHTML = "";
+          for (const issue of res.validation.issues) {
+            if (issue.severity === "rule") {
+              const li = document.createElement("li");
+              li.textContent = issue.message;
+              ul.appendChild(li);
+            }
+          }
+          document.getElementById("draftModal").classList.add("open");
+        }
+      } catch (err) {
+        showToast(err.message, "error");
+      }
+    }
+
+    async function runPlaytest() {
+      try {
+        const res = await api("/api/playtest", { method: "POST", body: "{}" });
+        if (res.launched) {
+          showToast(res.message, "ok");
+        } else {
+          showToast(res.message, "error");
+        }
+      } catch (err) {
+        showToast(err.message, "error");
+      }
+    }
+
+    function toggleOverlay() {
+      appState.overlayOn = !appState.overlayOn;
+      const btn = document.getElementById("btnOverlay");
+      btn.textContent = appState.overlayOn ? "스폰 범위: 켜짐" : "스폰 범위: 꺼짐";
+      btn.classList.toggle("active", appState.overlayOn);
+      if (appState.overlayOn && appState.hoverTile) {
+        requestSpawnPreview(appState.hoverTile.x, appState.hoverTile.y);
+      } else {
+        appState.spawnPreview = null;
+        updateHoverStatus();
+        draw();
+      }
+    }
+
+    // Toolbar buttons
+    document.getElementById("btnOpen").addEventListener("click", async () => {
+      const path = document.getElementById("mapSelect").value;
+      if (!path) return;
+      if (appState.data?.dirty && !confirm("저장하지 않은 변경 사항이 있습니다. 선택한 맵을 열까요?")) {
+        return;
+      }
+      try {
+        const st = await api("/api/open", { method: "POST", body: JSON.stringify({ path }) });
+        applyState(st);
+        showToast(`맵을 불러왔습니다: ${path}`, "ok");
+      } catch (err) {
+        showToast(err.message, "error");
+      }
+    });
+
+    document.getElementById("btnNew").addEventListener("click", async () => {
+      if (appState.data?.dirty && !confirm("저장하지 않은 변경 사항이 있습니다. 빈 21×15 맵을 만들까요?")) {
+        return;
+      }
+      try {
+        const st = await api("/api/new", { method: "POST", body: JSON.stringify({ width: 21, height: 15 }) });
+        applyState(st);
+        showToast("새 21×15 빈 맵을 만들었습니다.");
+      } catch (err) {
+        showToast(err.message, "error");
+      }
+    });
+
+    document.getElementById("btnSave").addEventListener("click", () => performSave(null, false));
+
+    document.getElementById("btnSaveAs").addEventListener("click", () => {
+      const input = document.getElementById("saveAsInput");
+      input.value = appState.data?.path?.startsWith("maps/")
+        ? appState.data.path.slice("maps/".length)
+        : "custom_survival.json";
+      document.getElementById("saveAsModal").classList.add("open");
+      input.focus();
+      input.select();
+    });
+
+    document.getElementById("saveAsCancel").addEventListener("click", () => {
+      document.getElementById("saveAsModal").classList.remove("open");
+    });
+
+    document.getElementById("saveAsConfirm").addEventListener("click", () => {
+      const name = document.getElementById("saveAsInput").value.trim();
+      document.getElementById("saveAsModal").classList.remove("open");
+      if (name) performSave(name, false);
+    });
+
+    document.getElementById("saveAsInput").addEventListener("keydown", e => {
+      if (e.key === "Enter") document.getElementById("saveAsConfirm").click();
+      if (e.key === "Escape") document.getElementById("saveAsCancel").click();
+    });
+
+    document.getElementById("draftCancel").addEventListener("click", () => {
+      document.getElementById("draftModal").classList.remove("open");
+      appState.pendingSavePath = null;
+    });
+
+    document.getElementById("draftConfirm").addEventListener("click", () => {
+      const path = appState.pendingSavePath;
+      appState.pendingSavePath = null;
+      document.getElementById("draftModal").classList.remove("open");
+      performSave(path, true);
+    });
+
+    document.getElementById("btnUndo").addEventListener("click", async () => {
+      const st = await api("/api/undo", { method: "POST", body: "{}" });
+      applyState(st);
+    });
+
+    document.getElementById("btnRedo").addEventListener("click", async () => {
+      const st = await api("/api/redo", { method: "POST", body: "{}" });
+      applyState(st);
+    });
+
+    document.getElementById("btnValidate").addEventListener("click", async () => {
+      const st = await api("/api/state");
+      applyState(st);
+      const v = st.validation;
+      if (v.can_play && v.warning_count === 0) {
+        showToast("맵 검사 통과: 오류와 경고가 없습니다.", "ok");
+      } else if (v.can_play) {
+        showToast(`플레이 가능 (경고 ${v.warning_count}건 확인 필요)`);
+      } else {
+        showToast(`오류 발견: 형식 ${v.format_error_count}건, 규칙 ${v.rule_error_count}건`, "error");
+      }
+    });
+
+    const REWARD_OPTIONS = [
+      { value: "", label: "없음" },
+      { value: "brass", label: "황동 열쇠 (D)" },
+      { value: "rifle", label: "소총실 열쇠 (L)" },
+      { value: "exit", label: "탈출 열쇠 (X)" },
+    ];
+
+    function renderWavesModal() {
+      const tbody = document.getElementById("waveTableBody");
+      tbody.innerHTML = "";
+      const list = appState.editingWaves;
+
+      let totalSoldiers = 0, totalDogs = 0, totalVeterans = 0;
+      list.forEach(w => {
+        totalSoldiers += Number(w.soldiers) || 0;
+        totalDogs += Number(w.dogs) || 0;
+        totalVeterans += Number(w.veterans) || 0;
+      });
+      const totalAll = totalSoldiers + totalDogs + totalVeterans;
+      document.getElementById("waveSummary").textContent =
+        `총 ${list.length}라운드 · 일반병 ${totalSoldiers} / 군견 ${totalDogs} / 베테랑 ${totalVeterans} (합계 ${totalAll}명)`;
+
+      list.forEach((wave, idx) => {
+        const tr = document.createElement("tr");
+        const rewardSelect = REWARD_OPTIONS.map(opt => {
+          const sel = (wave.reward_key || "") === opt.value ? "selected" : "";
+          return `<option value="${opt.value}" ${sel}>${opt.label}</option>`;
+        }).join("");
+
+        tr.innerHTML = `
+          <td><strong>${idx + 1}R</strong></td>
+          <td><input type="number" min="0" step="1" data-field="soldiers" value="${wave.soldiers}" /></td>
+          <td><input type="number" min="0" step="1" data-field="dogs" value="${wave.dogs}" /></td>
+          <td><input type="number" min="0" step="1" data-field="veterans" value="${wave.veterans}" /></td>
+          <td><input type="number" min="0.1" step="0.1" data-field="interval" value="${wave.interval}" /></td>
+          <td><input type="number" min="1" step="1" data-field="max_alive" value="${wave.max_alive}" /></td>
+          <td><select data-field="reward_key">${rewardSelect}</select></td>
+          <td>
+            <div class="wave-row-actions">
+              <button data-act="up" ${idx === 0 ? "disabled" : ""} title="위로">▲</button>
+              <button data-act="down" ${idx === list.length - 1 ? "disabled" : ""} title="아래로">▼</button>
+              <button data-act="dup" title="복제">복제</button>
+              <button data-act="del" ${list.length <= 1 ? "disabled" : ""} title="삭제">✕</button>
+            </div>
+          </td>
+        `;
+
+        tr.querySelectorAll("input, select").forEach(el => {
+          el.addEventListener("input", () => {
+            const field = el.dataset.field;
+            if (field === "reward_key") {
+              wave.reward_key = el.value || null;
+            } else if (field === "interval") {
+              wave.interval = parseFloat(el.value);
+            } else {
+              wave[field] = parseInt(el.value, 10);
+            }
+            updateWaveSummaryOnly();
+          });
+        });
+
+        tr.querySelectorAll("button[data-act]").forEach(btn => {
+          btn.addEventListener("click", () => {
+            const act = btn.dataset.act;
+            if (act === "up" && idx > 0) {
+              [list[idx - 1], list[idx]] = [list[idx], list[idx - 1]];
+            } else if (act === "down" && idx < list.length - 1) {
+              [list[idx + 1], list[idx]] = [list[idx], list[idx + 1]];
+            } else if (act === "dup") {
+              const copy = { ...wave, reward_key: wave.reward_key === "exit" ? null : wave.reward_key };
+              list.splice(idx + 1, 0, copy);
+            } else if (act === "del" && list.length > 1) {
+              list.splice(idx, 1);
+            }
+            renderWavesModal();
+          });
+        });
+
+        tbody.appendChild(tr);
+      });
+    }
+
+    function updateWaveSummaryOnly() {
+      const list = appState.editingWaves;
+      let s = 0, d = 0, v = 0;
+      for (const w of list) {
+        s += Math.max(0, Number(w.soldiers) || 0);
+        d += Math.max(0, Number(w.dogs) || 0);
+        v += Math.max(0, Number(w.veterans) || 0);
+      }
+      document.getElementById("waveSummary").textContent =
+        `총 ${list.length}라운드 · 일반병 ${s} / 군견 ${d} / 베테랑 ${v} (합계 ${s + d + v}명)`;
+    }
+
+    function openWavesModal() {
+      if (!appState.data) return;
+      appState.editingWaves = (appState.data.map.waves || []).map(w => ({ ...w }));
+      renderWavesModal();
+      document.getElementById("wavesModal").classList.add("open");
+    }
+
+    function closeAllModals() {
+      document.getElementById("saveAsModal").classList.remove("open");
+      document.getElementById("draftModal").classList.remove("open");
+      document.getElementById("wavesModal").classList.remove("open");
+      appState.pendingSavePath = null;
+    }
+
+    function isAnyModalOpen() {
+      return Boolean(document.querySelector(".modal-backdrop.open"));
+    }
+
+    document.getElementById("btnWaves").addEventListener("click", openWavesModal);
+
+    document.getElementById("btnAddWave").addEventListener("click", () => {
+      const prev = appState.editingWaves[appState.editingWaves.length - 1] || {
+        soldiers: 4, dogs: 0, veterans: 0, interval: 2.5, max_alive: 4, reward_key: null,
+      };
+      appState.editingWaves.push({
+        soldiers: Math.max(1, Number(prev.soldiers) || 4),
+        dogs: Math.max(0, Number(prev.dogs) || 0),
+        veterans: Math.max(0, Number(prev.veterans) || 0),
+        interval: Math.max(0.5, Number(((Number(prev.interval) || 2.0) - 0.1).toFixed(1))),
+        max_alive: Math.max(1, Number(prev.max_alive) || 4),
+        reward_key: null,
+      });
+      renderWavesModal();
+    });
+
+    document.getElementById("btnResetWaves").addEventListener("click", () => {
+      if (!appState.data?.default_waves) return;
+      appState.editingWaves = appState.data.default_waves.map(w => ({ ...w }));
+      renderWavesModal();
+    });
+
+    document.getElementById("wavesCancel").addEventListener("click", () => {
+      document.getElementById("wavesModal").classList.remove("open");
+    });
+
+    document.getElementById("wavesApply").addEventListener("click", async () => {
+      const cleaned = appState.editingWaves.map(w => ({
+        soldiers: Number.isFinite(w.soldiers) ? w.soldiers : 0,
+        dogs: Number.isFinite(w.dogs) ? w.dogs : 0,
+        veterans: Number.isFinite(w.veterans) ? w.veterans : 0,
+        interval: Number.isFinite(w.interval) ? w.interval : 2.0,
+        max_alive: Number.isFinite(w.max_alive) ? w.max_alive : 1,
+        reward_key: w.reward_key || null,
+      }));
+      try {
+        const st = await api("/api/waves", { method: "POST", body: JSON.stringify({ waves: cleaned }) });
+        document.getElementById("wavesModal").classList.remove("open");
+        applyState(st);
+        showToast(`라운드 설정을 적용했습니다 (${cleaned.length}라운드).`, "ok");
+      } catch (err) {
+        showToast(err.message, "error");
+      }
+    });
+
+    document.getElementById("btnOverlay").addEventListener("click", toggleOverlay);
+    document.getElementById("btnPlaytest").addEventListener("click", runPlaytest);
+
+    document.getElementById("btnShutdown").addEventListener("click", async () => {
+      if (appState.data?.dirty && !confirm("저장하지 않은 변경 사항이 있습니다. 에디터 서버를 종료할까요?")) {
+        return;
+      }
+      try {
+        await api("/api/shutdown", { method: "POST", body: "{}" });
+        appState.data.dirty = false;
+        showToast("에디터 서버를 종료했습니다. 이 탭을 닫아도 됩니다.");
+      } catch (_) {}
+    });
+
+    // Keyboard shortcuts
+    window.addEventListener("keydown", async e => {
+      if (e.key === "Escape" && isAnyModalOpen()) {
+        closeAllModals();
+        return;
+      }
+      if (isAnyModalOpen()) return;
+      if (e.target && (e.target.tagName === "INPUT" || e.target.tagName === "TEXTAREA" || e.target.tagName === "SELECT")) {
+        return;
+      }
+      const ctrl = e.ctrlKey || e.metaKey;
+      if (ctrl && e.key.toLowerCase() === "z") {
+        e.preventDefault();
+        const st = await api("/api/undo", { method: "POST", body: "{}" });
+        applyState(st);
+        return;
+      }
+      if (ctrl && e.key.toLowerCase() === "y") {
+        e.preventDefault();
+        const st = await api("/api/redo", { method: "POST", body: "{}" });
+        applyState(st);
+        return;
+      }
+      if (ctrl && e.key.toLowerCase() === "s") {
+        e.preventDefault();
+        performSave(null, false);
+        return;
+      }
+      if (e.key === "F5") {
+        e.preventDefault();
+        runPlaytest();
+        return;
+      }
+      if (!ctrl && !e.altKey) {
+        const lower = e.key.toLowerCase();
+        if (lower === "v") {
+          toggleOverlay();
+          return;
+        }
+        if (lower === "w") {
+          openWavesModal();
+          return;
+        }
+        const match = TOOLS.find(t => t.key.toLowerCase() === lower);
+        if (match) {
+          selectTool(match.id);
+        }
+      }
+    });
+
+    window.addEventListener("resize", () => {
+      resizeCanvas();
+      draw();
+    });
+
+    window.addEventListener("beforeunload", e => {
+      if (appState.data?.dirty) {
+        e.preventDefault();
+        e.returnValue = "";
+      }
+    });
+
+    // Initial load
+    (async () => {
+      buildPalette();
+      buildFacingButtons();
+      try {
+        const st = await api("/api/state");
+        applyState(st);
+      } catch (err) {
+        showToast(`초기화 실패: ${err.message}`, "error");
+      }
+    })();
+  </script>
+</body>
+</html>

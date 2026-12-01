@@ -9,7 +9,7 @@ from raycast import cast_wall
 from world import Enemy, GuardDog, VeteranSoldier, World
 
 
-# D opens the shotgun area, and L leads from its north corridor to the rifle room.
+# D opens the shotgun area, L opens the rifle room, and X guards the exit tile (>).
 SURVIVAL_MAP = tuple(reversed((
     "#####################",
     "#.........#....#....#",
@@ -23,8 +23,8 @@ SURVIVAL_MAP = tuple(reversed((
     "#.........#..H.######",
     "#.........D.........#",
     "#.........#.......A.#",
-    "#...#.....####......#",
-    "#.........#.........#",
+    "##..#.....####......#",
+    "#>X.......#.........#",
     "#####################",
 )))
 SPAWN_TILES = (
@@ -50,22 +50,25 @@ class Wave:
     reward_key: str | None
 
 
-def _wave(soldiers: int, dogs: int, veterans: int, interval: float, max_alive: int,
-          reward_key: str | None = None) -> Wave:
+def build_wave(soldiers: int, dogs: int, veterans: int, interval: float, max_alive: int,
+               reward_key: str | None = None) -> Wave:
     groups = ((Enemy, soldiers), (GuardDog, dogs), (VeteranSoldier, veterans))
     roster = tuple(kind for i in range(max(soldiers, dogs, veterans))
                    for kind, count in groups if i < count)
     return Wave(roster, interval, max_alive, reward_key)
 
 
+_wave = build_wave
+
+
 WAVES = (
-    _wave(4, 0, 0, 3.0, 4),
-    _wave(5, 1, 0, 2.6, 5, reward_key="brass"),
-    _wave(5, 2, 1, 2.3, 6, reward_key="rifle"),
-    _wave(6, 2, 2, 2.0, 8),
-    _wave(6, 3, 2, 1.9, 8),
-    _wave(7, 2, 3, 1.8, 9),
-    _wave(7, 4, 3, 1.7, 10),
+    build_wave(4, 0, 0, 3.0, 4),
+    build_wave(5, 1, 0, 2.6, 5, reward_key="brass"),
+    build_wave(5, 2, 1, 2.3, 6, reward_key="rifle"),
+    build_wave(6, 2, 2, 2.0, 8),
+    build_wave(6, 3, 2, 1.9, 8),
+    build_wave(7, 2, 3, 1.8, 9),
+    build_wave(7, 4, 3, 1.7, 10, reward_key="exit"),
 )
 
 
@@ -75,8 +78,15 @@ class WaveDirector:
     RETRY_DELAY = 0.25
     MIN_SPAWN_DISTANCE = 3.4
 
-    def __init__(self, world: World) -> None:
+    def __init__(
+        self,
+        world: World,
+        spawn_tiles: tuple[tuple[int, int], ...] | None = None,
+        waves: tuple[Wave, ...] | None = None,
+    ) -> None:
         self.world = world
+        self._spawn_tiles = tuple(spawn_tiles) if spawn_tiles is not None else None
+        self._waves = tuple(waves) if waves is not None else None
         self.number = 1
         self.phase = WavePhase.PREPARING
         self.wait = self.START_DELAY
@@ -84,12 +94,20 @@ class WaveDirector:
         self._next_spawn = 0
 
     @property
+    def spawn_tiles(self) -> tuple[tuple[int, int], ...]:
+        return self._spawn_tiles if self._spawn_tiles is not None else SPAWN_TILES
+
+    @property
+    def waves(self) -> tuple[Wave, ...]:
+        return self._waves if self._waves is not None else WAVES
+
+    @property
     def total(self) -> int:
-        return len(WAVES)
+        return len(self.waves)
 
     @property
     def _current(self) -> Wave:
-        return WAVES[self.number - 1]
+        return self.waves[self.number - 1]
 
     @property
     def alive(self) -> int:
@@ -98,6 +116,11 @@ class WaveDirector:
     @property
     def remaining(self) -> int:
         return len(self._current.enemies) - self._spawned + self.alive
+
+    @property
+    def escaped(self) -> bool:
+        return (self.phase is WavePhase.COMPLETE and self.world.player.health > 0
+                and self.world.player_at_exit)
 
     def update(self, dt: float) -> None:
         if self.phase is WavePhase.COMPLETE or self.world.player.health == 0:
@@ -133,10 +156,13 @@ class WaveDirector:
             self.wait = self.RETRY_DELAY
 
     def _spawn(self, enemy_type: type[Enemy]) -> bool:
+        spawns = self.spawn_tiles
+        if not spawns:
+            return False
         player = self.world.player
-        for offset in range(len(SPAWN_TILES)):
-            index = (self._next_spawn + offset) % len(SPAWN_TILES)
-            tile_x, tile_y = SPAWN_TILES[index]
+        for offset in range(len(spawns)):
+            index = (self._next_spawn + offset) % len(spawns)
+            tile_x, tile_y = spawns[index]
             x, y = tile_x + 0.5, tile_y + 0.5
             dx, dy = player.x - x, player.y - y
             distance = hypot(dx, dy)
@@ -149,6 +175,6 @@ class WaveDirector:
             if cast_wall(self.world, x, y, dx / distance, dy / distance, distance) is not None:
                 continue
             self.world.enemies.append(enemy)
-            self._next_spawn = (index + 1) % len(SPAWN_TILES)
+            self._next_spawn = (index + 1) % len(spawns)
             return True
         return False

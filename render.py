@@ -62,9 +62,10 @@ TOP_DOWN_WALK_CYCLE_DISTANCE = 2.1  # World units per walk cycle.
 TOP_DOWN_LASER = (207, 58, 49)
 TOP_DOWN_LASER_DOT = (255, 108, 91)
 KEY_COLOR = (235, 188, 71)
-RIFLE_KEY_COLOR = (132, 207, 255)
+EXIT_COLOR = (123, 222, 155)
+KEY_COLORS = {"brass": KEY_COLOR, "rifle": (132, 207, 255), "exit": EXIT_COLOR}
 DOOR_COLOR = (173, 120, 57)
-RIFLE_DOOR_COLOR = (97, 153, 199)
+DOOR_COLORS = {"rifle": (97, 153, 199), "exit": (74, 170, 110)}
 HEALTH_COLOR = (148, 182, 118)
 HEALTH_DANGER = (255, 100, 91)
 HEALTH_TRACK = (63, 51, 47)
@@ -171,7 +172,7 @@ class AmmoHud:
     def __init__(self) -> None:
         font_path = Path(pico.__file__).resolve().parent / "data" / "ConsolaMalgun.ttf"
         self._font = pico.load_font(str(font_path), 20)
-        self._death_font = pico.load_font(str(font_path), 52)
+        self._result_font = pico.load_font(str(font_path), 52)
 
     def draw(self, loadout: Loadout) -> None:
         weapon = loadout.active
@@ -230,22 +231,33 @@ class AmmoHud:
         finally:
             sdl2.SDL_SetRenderDrawBlendMode(renderer, previous_blend)
 
-    def draw_interactions(self, world: World) -> None:
+    def draw_interactions(self, waves: WaveDirector) -> None:
+        world = waves.world
+        keys = world.player.keys
         fill_rect(12, HEIGHT - 46, 548, HEIGHT - 12, BACKGROUND)
-        brass = "YES" if "brass" in world.player.keys else "NO"
-        rifle = "YES" if "rifle" in world.player.keys else "NO"
-        self._font.draw(24, HEIGHT - 29, f"BRASS KEY {brass}  RIFLE KEY {rifle}  [F] OPEN", KEY_COLOR)
+        if waves.phase is WavePhase.COMPLETE:
+            label = ("EXIT KEY READY  [F] OPEN EXIT AND ESCAPE" if "exit" in keys
+                     else f"WAVE {waves.total} CLEARED  FIND THE EXIT KEY")
+            self._font.draw(24, HEIGHT - 29, label, EXIT_COLOR)
+        else:
+            brass = "YES" if "brass" in keys else "NO"
+            rifle = "YES" if "rifle" in keys else "NO"
+            self._font.draw(24, HEIGHT - 29, f"BRASS KEY {brass}  RIFLE KEY {rifle}  [F] OPEN", KEY_COLOR)
         if world.message_time > 0:
             fill_rect(12, HEIGHT - 82, 548, HEIGHT - 48, BACKGROUND)
             self._font.draw(24, HEIGHT - 65, world.message, SIGHT)
 
-    def draw_death_screen(self) -> None:
+    def draw_result_screen(self, *, cleared: bool) -> None:
         center_x, center_y = WIDTH // 2, HEIGHT // 2
-        fill_rect(0, 0, WIDTH - 1, HEIGHT - 1, (24, 15, 17))
+        label = "ESCAPED" if cleared else "YOU DIED"
+        accent = EXIT_COLOR if cleared else HEALTH_DANGER
+        background = (15, 26, 20) if cleared else (24, 15, 17)
+        button = (35, 72, 49) if cleared else (72, 38, 39)
+        fill_rect(0, 0, WIDTH - 1, HEIGHT - 1, background)
         fill_rect(center_x - 214, center_y - 105, center_x + 214, center_y + 105, BACKGROUND)
-        fill_rect(center_x - 214, center_y + 102, center_x + 214, center_y + 105, HEALTH_DANGER)
-        self._draw_centered(self._death_font, center_y + 44, "YOU DIED", HEALTH_DANGER)
-        fill_rect(center_x - 122, center_y - 36, center_x + 122, center_y + 4, (72, 38, 39))
+        fill_rect(center_x - 214, center_y + 102, center_x + 214, center_y + 105, accent)
+        self._draw_centered(self._result_font, center_y + 44, label, accent)
+        fill_rect(center_x - 122, center_y - 36, center_x + 122, center_y + 4, button)
         self._draw_centered(self._font, center_y - 16, "[ENTER] RESTART", SIGHT)
         self._draw_centered(self._font, center_y - 68, "[ESC] QUIT", SIGHT)
 
@@ -280,8 +292,7 @@ class TopDownRenderer:
         self._enemy_sheet = pico.load_image(str(ASSET_DIR / f"{ENEMY_SPRITE}_top_down.png"))
         self._dog_sheet = pico.load_image(str(ASSET_DIR / f"{GUARD_DOG_SPRITE}_top_down.png"))
         self._veteran_sheet = pico.load_image(str(ASSET_DIR / f"{VETERAN_SPRITE}_top_down.png"))
-        self._key_sprite = create_key_sprite()
-        self._rifle_key_sprite = create_key_sprite(RIFLE_KEY_COLOR)
+        self._key_sprites = {key_id: create_key_sprite(color) for key_id, color in KEY_COLORS.items()}
         self._ammo_sprite = create_ammo_sprite()
         self._rifle_pickup_sprite = create_pickup_badge(RIFLE_PICKUP_MARKS)
         self._shotgun_pickup_sprite = create_pickup_badge(SHOTGUN_PICKUP_MARKS, SHELL_COLOR)
@@ -325,14 +336,14 @@ class TopDownRenderer:
         for door in world.doors.values():
             if not door.is_open:
                 x, y = project(door.x + 0.5, door.y + 0.5)
-                color = RIFLE_DOOR_COLOR if door.key_id == "rifle" else DOOR_COLOR
+                color = DOOR_COLORS.get(door.key_id, DOOR_COLOR)
                 sdl2.SDL_SetTextureColorMod(self._wall_texture.texture, *color)
                 self._wall_texture.rotate_draw(rotation, x, y, scale, scale)
                 sdl2.SDL_SetTextureColorMod(self._wall_texture.texture, 255, 255, 255)
 
         for key in world.keys:
             x, y = project(key.x, key.y)
-            sprite = self._rifle_key_sprite if key.key_id == "rifle" else self._key_sprite
+            sprite = self._key_sprites.get(key.key_id, self._key_sprites["brass"])
             sprite.rotate_draw(rotation, x, y, scale * 0.6, scale * 0.6)
 
         for enemy in world.enemies:
@@ -434,8 +445,7 @@ class FirstPersonRenderer:
         self._enemy_sheet = pico.load_image(str(ASSET_DIR / f"{ENEMY_SPRITE}_first_person.png"))
         self._dog_sheet = pico.load_image(str(ASSET_DIR / f"{GUARD_DOG_SPRITE}_first_person.png"))
         self._veteran_sheet = pico.load_image(str(ASSET_DIR / f"{VETERAN_SPRITE}_first_person.png"))
-        self._key_sprite = create_key_sprite()
-        self._rifle_key_sprite = create_key_sprite(RIFLE_KEY_COLOR)
+        self._key_sprites = {key_id: create_key_sprite(color) for key_id, color in KEY_COLORS.items()}
         self._ammo_sprite = create_ammo_sprite()
         self._rifle_pickup_sprite = create_pickup_badge(RIFLE_PICKUP_MARKS)
         self._shotgun_pickup_sprite = create_pickup_badge(SHOTGUN_PICKUP_MARKS, SHELL_COLOR)
@@ -481,7 +491,7 @@ class FirstPersonRenderer:
             if door is None:
                 color = (255, 255, 255)
             else:
-                color = RIFLE_DOOR_COLOR if door.key_id == "rifle" else DOOR_COLOR
+                color = DOOR_COLORS.get(door.key_id, DOOR_COLOR)
             shade = tuple(round(channel * brightness) for channel in color)
             along_wall = (player.y + ray_y * hit.distance if hit.vertical
                           else player.x + ray_x * hit.distance)
@@ -541,7 +551,7 @@ class FirstPersonRenderer:
                 elif isinstance(item, AmmoPickup):
                     sheet = self._ammo_sprite
                 else:
-                    sheet = self._rifle_key_sprite if item.key_id == "rifle" else self._key_sprite
+                    sheet = self._key_sprites.get(item.key_id, self._key_sprites["brass"])
                 cell = sheet.w
                 world_size = 0.4 if isinstance(item, (RiflePickup, ShotgunPickup)) else 0.3
                 frame = 0

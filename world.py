@@ -28,7 +28,7 @@ TEST_MAP = tuple(reversed((
 PLAYER_RADIUS = 0.2
 ENEMY_RADIUS = 0.25
 HEALTH_DROP_CHANCE = 0.25
-KEY_NAMES = {"brass": "BRASS KEY", "rifle": "RIFLE ROOM KEY"}
+KEY_NAMES = {"brass": "BRASS KEY", "rifle": "RIFLE ROOM KEY", "exit": "EXIT KEY"}
 
 
 @dataclass
@@ -258,6 +258,7 @@ class World:
     message_time: float = 0.0
     health_pickups: list[HealthPickup] = field(default_factory=list)
     last_defeat_position: tuple[float, float] | None = field(default=None, init=False)
+    exit_tile: tuple[int, int] | None = field(default=None, init=False)
 
     def __post_init__(self) -> None:
         self.doors = {}
@@ -271,6 +272,10 @@ class World:
                     self.doors[x, y] = Door(x, y)
                 elif tile == "L":
                     self.doors[x, y] = Door(x, y, key_id="rifle")
+                elif tile == "X":
+                    self.doors[x, y] = Door(x, y, key_id="exit")
+                elif tile == ">":
+                    self.exit_tile = (x, y)
                 elif tile == "K":
                     self.keys.append(KeyPickup(x + 0.5, y + 0.5))
                 elif tile == "E":
@@ -285,6 +290,18 @@ class World:
                     self.shotgun_pickups.append(ShotgunPickup(x + 0.5, y + 0.5))
                 elif tile == "A":
                     self.shell_pickups.append(ShellPickup(x + 0.5, y + 0.5))
+                elif tile == "M":
+                    self.health_pickups.append(HealthPickup(x + 0.5, y + 0.5))
+                elif tile == "P":
+                    self.ammo_pickups.append(AmmoPickup(x + 0.5, y + 0.5))
+
+    @classmethod
+    def from_map(cls, map_data) -> "World":
+        start = map_data.player_start
+        return cls(
+            tiles=map_data.tiles,
+            player=Player(x=start.x, y=start.y, angle=start.angle),
+        )
 
     @property
     def width(self) -> int:
@@ -293,6 +310,10 @@ class World:
     @property
     def height(self) -> int:
         return len(self.tiles)
+
+    @property
+    def player_at_exit(self) -> bool:
+        return self.exit_tile == (floor(self.player.x), floor(self.player.y))
 
     def blocks_tile(self, x: int, y: int) -> bool:
         if not (0 <= x < self.width and 0 <= y < self.height):
@@ -416,7 +437,7 @@ class World:
             self._show_message(f"LOCKED - FIND THE {KEY_NAMES.get(door.key_id, 'KEY')}")
             return
         door.is_open = True
-        self._show_message("DOOR OPENED")
+        self._show_message("EXIT OPEN - GO THROUGH" if door.key_id == "exit" else "DOOR OPENED")
 
     def _show_message(self, message: str) -> None:
         self.message = message
