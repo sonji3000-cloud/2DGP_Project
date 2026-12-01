@@ -4,7 +4,7 @@ from collections.abc import Iterator
 from math import atan2, cos, hypot, inf, radians, sin, sqrt
 
 from raycast import cast_wall
-from world import ENEMY_RADIUS, PLAYER_RADIUS, Bullet, Enemy, GuardDog, Player, VeteranSoldier, World
+from world import ENEMY_RADIUS, PLAYER_RADIUS, Bullet, Enemy, GuardDog, Player, SoundEffect, VeteranSoldier, World
 
 
 def _circle_impact(bullet: Bullet, x: float, y: float, radius: float) -> float | None:
@@ -30,6 +30,8 @@ class Weapon:
     AUTOMATIC = False
     BULLET_SPEED = 16.0
     BULLET_RANGE = 18.0
+    FIRE_SOUND: SoundEffect | None = None
+    RELOAD_SOUNDS: tuple[tuple[float, SoundEffect], ...] = ()
 
     def __init__(self) -> None:
         self.rounds = self.MAGAZINE_SIZE
@@ -72,7 +74,7 @@ class Weapon:
             bullet for bullet in world.bullets if self._advance(world, bullet, dt)
         ]
 
-        if self._update_reload(dt, reload_pressed, fire_pressed):
+        if self._update_reload(world, dt, reload_pressed, fire_pressed):
             return
 
         if fire_pressed and self.cooldown == 0.0 and self.rounds > 0:
@@ -80,10 +82,16 @@ class Weapon:
             self.rounds -= 1
             self.cooldown = self.FIRE_INTERVAL
             self._time_since_shot = 0.0
+            if self.FIRE_SOUND is not None:
+                world.emit_sound(self.FIRE_SOUND)
 
-    def _update_reload(self, dt: float, reload_pressed: bool, fire_pressed: bool) -> bool:
+    def _update_reload(self, world: World, dt: float, reload_pressed: bool, fire_pressed: bool) -> bool:
         if self._reload_elapsed is not None:
+            previous = self._reload_elapsed
             self._reload_elapsed += dt
+            for cue_time, effect in self.RELOAD_SOUNDS:
+                if previous < cue_time <= self._reload_elapsed:
+                    world.emit_sound(effect)
             if self._reload_elapsed < self.RELOAD_FRAME_ENDS[-1]:
                 return True
             transferred = min(self.MAGAZINE_SIZE - self.rounds, self.reserve)
@@ -145,27 +153,40 @@ class Weapon:
 
 class Pistol(Weapon):
     NAME = "LUGER P08"
+    FIRE_SOUND = SoundEffect.LUGER_FIRE
     DAMAGE = 20
     MAGAZINE_SIZE = 8
     STARTING_RESERVE = 24
     FIRE_INTERVAL = 0.23
     FIRE_FRAME_ENDS = (0.040, 0.090, 0.135, 0.180)
     RELOAD_FRAME_ENDS = (0.090, 0.190, 0.300, 0.440, 0.570, 0.620, 0.670, 0.760, 0.880)
+    RELOAD_SOUNDS = (
+        (RELOAD_FRAME_ENDS[1], SoundEffect.LUGER_MAG_OUT),
+        (RELOAD_FRAME_ENDS[3], SoundEffect.LUGER_MAG_IN),
+        (RELOAD_FRAME_ENDS[6], SoundEffect.LUGER_ACTION),
+    )
 
 
 class StG44(Weapon):
     NAME = "STG 44"
     AUTOMATIC = True
+    FIRE_SOUND = SoundEffect.STG44_FIRE
     DAMAGE = 25
     MAGAZINE_SIZE = 30
     STARTING_RESERVE = 60
     FIRE_INTERVAL = 0.14
     FIRE_FRAME_ENDS = (0.030, 0.060, 0.095, 0.130)
     RELOAD_FRAME_ENDS = (0.12, 0.25, 0.39, 0.54, 0.72, 0.89, 1.02, 1.15, 1.28)
+    RELOAD_SOUNDS = (
+        (RELOAD_FRAME_ENDS[1], SoundEffect.STG44_MAG_OUT),
+        (RELOAD_FRAME_ENDS[3], SoundEffect.STG44_MAG_IN),
+        (RELOAD_FRAME_ENDS[5], SoundEffect.STG44_ACTION),
+    )
 
 
 class Shotgun(Weapon):
     NAME = "SHOTGUN"
+    FIRE_SOUND = SoundEffect.SHOTGUN_FIRE
     DAMAGE = 12
     MAGAZINE_SIZE = 6
     STARTING_RESERVE = 12
@@ -196,33 +217,39 @@ class Shotgun(Weapon):
         for offset in self.SPREAD:
             yield self._make_bullet(player, offset)
 
-    def _update_reload(self, dt: float, reload_pressed: bool, fire_pressed: bool) -> bool:
+    def _update_reload(self, world: World, dt: float, reload_pressed: bool, fire_pressed: bool) -> bool:
         elapsed = self._reload_elapsed
         if elapsed is None:
             if (reload_pressed and self.rounds < self.MAGAZINE_SIZE and self.reserve > 0
                     and self._time_since_shot >= self.FIRE_FRAME_ENDS[-1]):
                 self._reload_elapsed = 0.0
+                world.emit_sound(SoundEffect.SHOTGUN_RELOAD_OPEN)
                 return True
             return False
         if fire_pressed and self.rounds > 0 and self.cooldown == 0.0:
             self.stow()
             return False
 
+        previous_close_elapsed = elapsed if self._closing_reload else 0.0
         elapsed += dt
         insert_end = self.PREPARE_TIME + self.SHELL_TIME
         while not self._closing_reload and elapsed + 1e-9 >= insert_end:
             self.rounds += 1
             self.reserve -= 1
+            world.emit_sound(SoundEffect.SHOTGUN_SHELL_IN)
             if self.rounds == self.MAGAZINE_SIZE or self.reserve == 0:
                 self._closing_reload = True
                 elapsed -= insert_end
             else:
                 elapsed -= self.SHELL_TIME
 
-        if self._closing_reload and elapsed + 1e-9 >= self.CLOSE_TIME:
-            self._reload_elapsed = None
-            self._closing_reload = False
-            return False
+        if self._closing_reload:
+            if previous_close_elapsed < self.CLOSE_TIME / 2 <= elapsed:
+                world.emit_sound(SoundEffect.SHOTGUN_RELOAD_CLOSE)
+            if elapsed + 1e-9 >= self.CLOSE_TIME:
+                self._reload_elapsed = None
+                self._closing_reload = False
+                return False
         self._reload_elapsed = max(0.0, elapsed)
         return True
 
@@ -276,6 +303,7 @@ class EnemyCombat:
         for enemy in world.enemies:
             if isinstance(enemy, VeteranSoldier):
                 for bullet, flight_time in self._update_veteran(world, enemy, dt):
+                    world.emit_sound(SoundEffect.VETERAN_FIRE)
                     inflicted = self._advance(world, bullet, flight_time, remaining)
                     hits += bool(inflicted)
                     damage += inflicted
@@ -284,15 +312,15 @@ class EnemyCombat:
             if strike_elapsed is None:
                 continue
             sight = self._sight_to_player(world, enemy)
-            if sight is None:
-                continue
-            dx, dy, distance = sight
             if isinstance(enemy, GuardDog):
-                if distance <= enemy.BITE_RANGE + 1e-6:
+                world.emit_sound(SoundEffect.GUARD_DOG_BITE)
+                if sight is not None and sight[2] <= enemy.BITE_RANGE + 1e-6:
                     hits += 1
                     damage += enemy.BITE_DAMAGE
-            else:
+            elif sight is not None:
+                dx, dy, _ = sight
                 bullet = Bullet(enemy.x, enemy.y, dx, dy, self.RANGE)
+                world.emit_sound(SoundEffect.SOLDIER_FIRE)
                 inflicted = self._advance(world, bullet, strike_elapsed, remaining)
                 hits += bool(inflicted)
                 damage += inflicted
@@ -366,6 +394,9 @@ class EnemyCombat:
             enemy.attack_elapsed = None
             enemy.pass_side = 0
             return None
+        if not enemy.has_spotted_player:
+            enemy.has_spotted_player = True
+            world.emit_sound(enemy.SPOTTED_SOUND)
         dx, dy, distance = sight
         enemy.angle = atan2(dy, dx)
         if distance > enemy.ATTACK_RANGE + 1e-6:

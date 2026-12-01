@@ -18,12 +18,14 @@ from map_data import (
     validate_map,
 )
 from raycast import cast_wall
-from render import HEIGHT, WIDTH, AmmoHud, FirstPersonRenderer, TopDownRenderer
+from render import ASSET_DIR, HEIGHT, WIDTH, AmmoHud, FirstPersonRenderer, TopDownRenderer
 from survival import WaveDirector
-from world import World
+from world import SoundEffect, World
 
 
 MOVE_SPEED = 3.5  # Tiles per second.
+PLAYER_STEP_DISTANCE = 1.05  # Tiles per footfall.
+PLAYER_FOOTSTEPS = (SoundEffect.FOOTSTEP_LEFT, SoundEffect.FOOTSTEP_RIGHT)
 TURN_SPEED = 2.8  # Radians per second.
 MAX_FRAME_TIME = 0.05
 
@@ -64,10 +66,12 @@ class Game:
     def __init__(self, map_data: MapData | None = None) -> None:
         self.map_data = map_data if map_data is not None else resolve_game_map()
         self.held: set[int] = set()
+        self._sounds: dict[SoundEffect, pico.Wav] = {}
         self._reset_run()
 
     def _reset_run(self) -> None:
         self.world = World.from_map(self.map_data)
+        self.world.on_sound = self._play_sound
         self.waves = WaveDirector(
             self.world,
             spawn_tiles=self.map_data.spawn_tiles,
@@ -75,8 +79,15 @@ class Game:
         )
         self.loadout = Loadout()
         self.enemy_combat = EnemyCombat()
+        self._step_distance = PLAYER_STEP_DISTANCE / 2
+        self._footstep_index = 0
         self.held.clear()
         self.first_person = False
+
+    def _play_sound(self, effect: SoundEffect) -> None:
+        sound = self._sounds.get(effect)
+        if sound is not None:
+            sound.play()
 
     def update_player(self, dt: float) -> None:
         player = self.world.player
@@ -103,14 +114,22 @@ class Game:
         player = self.world.player
         previous_x, previous_y = player.x, player.y
         self.update_player(dt)
+        dx, dy = player.x - previous_x, player.y - previous_y
+        self._step_distance += hypot(dx, dy)
+        while self._step_distance >= PLAYER_STEP_DISTANCE:
+            self._step_distance -= PLAYER_STEP_DISTANCE
+            self.world.emit_sound(PLAYER_FOOTSTEPS[self._footstep_index])
+            self._footstep_index = 1 - self._footstep_index
         if self.waves.escaped:
-            return player.x - previous_x, player.y - previous_y
+            return dx, dy
         self.world.update(dt)
         self.loadout.pistol.add_ammo(self.world.collect_ammo())
-        if self.world.collect_rifle():
+        if self.world.collect_rifle() and self.loadout.rifle is None:
             self.loadout.pick_up_rifle()
-        if self.world.collect_shotgun():
+            self.world.emit_sound(SoundEffect.WEAPON_PICKUP)
+        if self.world.collect_shotgun() and self.loadout.shotgun is None:
             self.loadout.pick_up_shotgun()
+            self.world.emit_sound(SoundEffect.WEAPON_PICKUP)
         shotgun = self.loadout.shotgun
         if shotgun is not None:
             shotgun.add_ammo(self.world.collect_shells())
@@ -131,7 +150,7 @@ class Game:
                             reload_pressed=pico.SDLK_r in pressed)
         self.enemy_combat.update(self.world, dt)
         self.waves.update(dt)
-        return player.x - previous_x, player.y - previous_y
+        return dx, dy
 
     def run(self) -> None:
         pico.open_canvas(WIDTH, HEIGHT, sync=True)
@@ -139,6 +158,13 @@ class Game:
         first_person_renderer = None
         ammo_hud = None
         try:
+            if pico.Mix_QuerySpec(None, None, None):
+                # Allow overlapping enemy cues and automatic fire during waves.
+                pico.Mix_AllocateChannels(32)
+                self._sounds = {
+                    effect: pico.load_wav(str(ASSET_DIR / "audio" / effect.value))
+                    for effect in SoundEffect
+                }
             top_down_renderer = TopDownRenderer()
             first_person_renderer = FirstPersonRenderer()
             ammo_hud = AmmoHud()
@@ -180,6 +206,9 @@ class Game:
                     ammo_hud.draw_wave_status(self.waves)
                 pico.update_canvas()
         finally:
+            if self._sounds:
+                pico.Mix_HaltChannel(-1)
+                self._sounds.clear()
             # Release sprite textures before Pico2d destroys its renderer.
             top_down_renderer = None
             first_person_renderer = None

@@ -1,6 +1,8 @@
 """The map and gameplay state shared by both views."""
 
+from collections.abc import Callable
 from dataclasses import dataclass, field
+from enum import Enum
 from math import ceil, floor, hypot, pi
 from random import random
 
@@ -29,6 +31,35 @@ PLAYER_RADIUS = 0.2
 ENEMY_RADIUS = 0.25
 HEALTH_DROP_CHANCE = 0.25
 KEY_NAMES = {"brass": "BRASS KEY", "rifle": "RIFLE ROOM KEY", "exit": "EXIT KEY"}
+
+
+class SoundEffect(Enum):
+    LUGER_FIRE = "luger_p08_fire.wav"
+    LUGER_MAG_OUT = "luger_p08_mag_out.wav"
+    LUGER_MAG_IN = "luger_p08_mag_in.wav"
+    LUGER_ACTION = "luger_p08_action.wav"
+    STG44_FIRE = "stg44_fire.wav"
+    STG44_MAG_OUT = "stg44_mag_out.wav"
+    STG44_MAG_IN = "stg44_mag_in.wav"
+    STG44_ACTION = "stg44_action.wav"
+    SHOTGUN_FIRE = "shotgun_fire.wav"
+    SHOTGUN_RELOAD_OPEN = "shotgun_reload_open.wav"
+    SHOTGUN_SHELL_IN = "shotgun_shell_in.wav"
+    SHOTGUN_RELOAD_CLOSE = "shotgun_reload_close.wav"
+    SOLDIER_FIRE = "enemy_soldier_fire.wav"
+    VETERAN_FIRE = "enemy_veteran_fire.wav"
+    SOLDIER_DEATH = "enemy_soldier_death.wav"
+    SOLDIER_SPOTTED = "enemy_soldier_spotted.wav"
+    GUARD_DOG_SPOTTED = "guard_dog_spotted.wav"
+    GUARD_DOG_BITE = "guard_dog_bite.wav"
+    GUARD_DOG_DEATH = "guard_dog_death.wav"
+    FOOTSTEP_LEFT = "player_footstep_left.wav"
+    FOOTSTEP_RIGHT = "player_footstep_right.wav"
+    DOOR_OPEN = "door_open.wav"
+    AMMO_PICKUP = "ammo_pickup.wav"
+    HEALTH_PICKUP = "health_pickup.wav"
+    KEY_PICKUP = "key_pickup.wav"
+    WEAPON_PICKUP = "weapon_pickup.wav"
 
 
 @dataclass
@@ -122,6 +153,8 @@ class Enemy:
     HIT_FRAME = 8
     DEATH_FRAME = 9
     AMMO_DROP = 8
+    SPOTTED_SOUND = SoundEffect.SOLDIER_SPOTTED
+    DEATH_SOUND = SoundEffect.SOLDIER_DEATH
 
     x: float
     y: float
@@ -133,6 +166,7 @@ class Enemy:
     attack_cooldown: float = 0.0
     walk_distance: float | None = None
     pass_side: int = 0
+    has_spotted_player: bool = field(default=False, init=False)
 
     @property
     def alive(self) -> bool:
@@ -196,6 +230,8 @@ class GuardDog(Enemy):
     HIT_FRAME = 10
     DEATH_FRAME = 11
     AMMO_DROP = 0
+    SPOTTED_SOUND = SoundEffect.GUARD_DOG_SPOTTED
+    DEATH_SOUND = SoundEffect.GUARD_DOG_DEATH
 
     health: int = 60
 
@@ -259,6 +295,7 @@ class World:
     health_pickups: list[HealthPickup] = field(default_factory=list)
     last_defeat_position: tuple[float, float] | None = field(default=None, init=False)
     exit_tile: tuple[int, int] | None = field(default=None, init=False)
+    on_sound: Callable[[SoundEffect], None] | None = field(default=None, init=False, repr=False, compare=False)
 
     def __post_init__(self) -> None:
         self.doors = {}
@@ -331,9 +368,14 @@ class World:
             if hypot(key.x - self.player.x, key.y - self.player.y) <= 0.4:
                 self.player.keys.add(key.key_id)
                 self._show_message(f"{KEY_NAMES.get(key.key_id, 'KEY')} PICKED UP")
+                self.emit_sound(SoundEffect.KEY_PICKUP)
             else:
                 remaining.append(key)
         self.keys[:] = remaining
+
+    def emit_sound(self, effect: SoundEffect) -> None:
+        if self.on_sound is not None:
+            self.on_sound(effect)
 
     def damage_enemy(self, enemy: Enemy, damage: int) -> None:
         if not enemy.take_damage(damage):
@@ -343,6 +385,7 @@ class World:
             self.ammo_pickups.append(AmmoPickup(enemy.x, enemy.y, enemy.AMMO_DROP))
         if random() < HEALTH_DROP_CHANCE:
             self._drop_health(enemy)
+        self.emit_sound(enemy.DEATH_SOUND)
 
     def drop_wave_key(self, key_id: str) -> None:
         if key_id in self.player.keys or any(key.key_id == key_id for key in self.keys):
@@ -385,6 +428,7 @@ class World:
         self.health_pickups[:] = remaining
         if recovered:
             self._show_message(f"HEALTH +{recovered}")
+            self.emit_sound(SoundEffect.HEALTH_PICKUP)
         return recovered
 
     def collect_ammo(self) -> int:
@@ -398,6 +442,7 @@ class World:
         self.ammo_pickups[:] = remaining
         if amount:
             self._show_message(f"PISTOL AMMO +{amount}")
+            self.emit_sound(SoundEffect.AMMO_PICKUP)
         return amount
 
     def collect_rifle(self) -> bool:
@@ -427,6 +472,7 @@ class World:
         self.shell_pickups[:] = remaining
         if amount:
             self._show_message(f"SHOTGUN SHELLS +{amount}")
+            self.emit_sound(SoundEffect.AMMO_PICKUP)
         return amount
 
     def open_door(self, x: int, y: int) -> None:
@@ -438,6 +484,7 @@ class World:
             return
         door.is_open = True
         self._show_message("EXIT OPEN - GO THROUGH" if door.key_id == "exit" else "DOOR OPENED")
+        self.emit_sound(SoundEffect.DOOR_OPEN)
 
     def _show_message(self, message: str) -> None:
         self.message = message

@@ -1,0 +1,18 @@
+enemy_soldier_spotted.wav
+De-halt.ogg by Jeuwre, Wikimedia Commons
+Source: https://commons.wikimedia.org/wiki/File:De-halt.ogg
+Original and edited recording: CC BY-SA 4.0 International
+License: https://creativecommons.org/licenses/by-sa/4.0/
+Changes: trimmed leading and trailing silence, reduced gain, added short edge fades, and converted to PCM WAV.
+
+guard_dog_spotted.wav and guard_dog_death.wav
+Dog Bark 2.wav and Sad Dog.wav from Dog sounds by pauliuw, OpenGameArt
+Source: https://opengameart.org/content/dog-sounds
+License: CC0 1.0 (https://creativecommons.org/publicdomain/zero/1.0/)
+Changes: selected short excerpts, adjusted filtering and levels, added fades, and converted to PCM WAV.
+
+guard_dog_bite.wav
+Dog Growl by bonebrah, OpenGameArt
+Source: https://opengameart.org/content/dog-growl
+License: CC0 1.0 (https://creativecommons.org/publicdomain/zero/1.0/)
+Changes: trimmed the recording, adjusted filtering and levels, layered a synthesized snap, and converted to PCM WAV.
