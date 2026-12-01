@@ -6,16 +6,33 @@ from math import atan2, hypot
 
 from combat import EnemyCombat
 from raycast import cast_wall
-from world import TEST_MAP, Enemy, GuardDog, VeteranSoldier, World
+from world import Enemy, GuardDog, VeteranSoldier, World
 
 
-# Preserve the test map geometry and pickups. Survival spawns replace the fixed enemies and key.
-SURVIVAL_MAP = tuple(row.translate(str.maketrans("EGVK", "....")) for row in TEST_MAP)
+# D opens the shotgun area, and L leads from its north corridor to the rifle room.
+SURVIVAL_MAP = tuple(reversed((
+    "#####################",
+    "#.........#....#....#",
+    "#.........#....#....#",
+    "#.........#....#.S..#",
+    "#.........#....#....#",
+    "#...#.....#....#....#",
+    "#...#.###.#....L....#",
+    "#...#.....#....#....#",
+    "#.........####.#....#",
+    "#.........#..H.######",
+    "#.........D.........#",
+    "#.........#.......A.#",
+    "#...#.....####......#",
+    "#.........#.........#",
+    "#####################",
+)))
 SPAWN_TILES = (
     (8, 4), (2, 9), (3, 6), (3, 10), (1, 8), (4, 3), (4, 13), (9, 3),
     (9, 13), (8, 5), (9, 10), (8, 1),
-    (15, 4), (19, 6), (16, 11), (11, 13), (14, 7), (14, 11),
-    (13, 5), (17, 4), (13, 13), (18, 12), (19, 1), (12, 1),
+    (14, 4), (14, 7), (14, 11), (19, 1), (16, 2), (11, 13), (13, 9),
+    (12, 4), (16, 1), (16, 3), (17, 1),
+    (19, 7), (16, 12), (16, 9), (16, 13), (19, 9),
 )
 
 

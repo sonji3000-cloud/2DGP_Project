@@ -35,6 +35,45 @@ class SurvivalTests(unittest.TestCase):
         self.waves.update(0.05)
         self.assertEqual(self.waves.alive, 2)
 
+    def test_weapon_rooms_are_gated_by_different_keys_with_no_bypass(self):
+        def reachable():
+            seen = {(2, 4)}
+            pending = list(seen)
+            while pending:
+                x, y = pending.pop()
+                for tile in ((x - 1, y), (x + 1, y), (x, y - 1), (x, y + 1)):
+                    if tile not in seen and not self.world.blocks_tile(*tile):
+                        seen.add(tile)
+                        pending.append(tile)
+            return seen
+
+        shotgun, = self.world.shotgun_pickups
+        rifle, = self.world.rifle_pickups
+        shotgun_tile = int(shotgun.x), int(shotgun.y)
+        rifle_tile = int(rifle.x), int(rifle.y)
+        self.assertNotIn(shotgun_tile, reachable())
+        self.assertNotIn(rifle_tile, reachable())
+
+        self.world.player.keys.add('brass')
+        self.world.open_door(10, 4)
+        self.world.open_door(15, 8)
+        self.assertEqual(self.world.message, 'LOCKED - FIND THE RIFLE ROOM KEY')
+        self.assertIn(shotgun_tile, reachable())
+        self.assertNotIn(rifle_tile, reachable())
+        self.world.player.x, self.world.player.y = shotgun.x, shotgun.y
+        self.assertTrue(self.world.collect_shotgun())
+        self.world.move_player(1, 0)
+        self.world.move_player(0, 3)
+        self.world.move_player(3, 0)
+        self.assertLess(self.world.player.x, 15)
+
+        self.world.player.keys.add('rifle')
+        self.world.open_door(15, 8)
+        self.assertIn(rifle_tile, reachable())
+        self.world.move_player(rifle.x - self.world.player.x, 0)
+        self.world.move_player(0, rifle.y - self.world.player.y)
+        self.assertTrue(self.world.collect_rifle())
+
     def test_no_wave_transition_when_more_enemies_are_still_queued(self):
         self.waves.update(3.0)
         self.world.damage_enemy(self.world.enemies[0], 100)

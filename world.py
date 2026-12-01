@@ -26,6 +26,7 @@ TEST_MAP = tuple(reversed((
 
 PLAYER_RADIUS = 0.2
 ENEMY_RADIUS = 0.25
+KEY_NAMES = {"brass": "BRASS KEY", "rifle": "RIFLE ROOM KEY"}
 
 
 @dataclass
@@ -250,6 +251,8 @@ class World:
             for x, tile in enumerate(row):
                 if tile == "D":
                     self.doors[x, y] = Door(x, y)
+                elif tile == "L":
+                    self.doors[x, y] = Door(x, y, key_id="rifle")
                 elif tile == "K":
                     self.keys.append(KeyPickup(x + 0.5, y + 0.5))
                 elif tile == "E":
@@ -288,7 +291,7 @@ class World:
         for key in self.keys:
             if hypot(key.x - self.player.x, key.y - self.player.y) <= 0.4:
                 self.player.keys.add(key.key_id)
-                self._show_message("BRASS KEY PICKED UP")
+                self._show_message(f"{KEY_NAMES.get(key.key_id, 'KEY')} PICKED UP")
             else:
                 remaining.append(key)
         self.keys[:] = remaining
@@ -344,7 +347,7 @@ class World:
         if door is None or door.is_open:
             return
         if door.key_id not in self.player.keys:
-            self._show_message("LOCKED - FIND THE BRASS KEY")
+            self._show_message(f"LOCKED - FIND THE {KEY_NAMES.get(door.key_id, 'KEY')}")
             return
         door.is_open = True
         self._show_message("DOOR OPENED")

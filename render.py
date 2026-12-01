@@ -60,6 +60,7 @@ TOP_DOWN_LASER = (207, 58, 49)
 TOP_DOWN_LASER_DOT = (255, 108, 91)
 KEY_COLOR = (235, 188, 71)
 DOOR_COLOR = (173, 120, 57)
+RIFLE_DOOR_COLOR = (97, 153, 199)
 HEALTH_COLOR = (148, 182, 118)
 HEALTH_DANGER = (255, 100, 91)
 HEALTH_TRACK = (63, 51, 47)
@@ -316,7 +317,8 @@ class TopDownRenderer:
         for door in world.doors.values():
             if not door.is_open:
                 x, y = project(door.x + 0.5, door.y + 0.5)
-                sdl2.SDL_SetTextureColorMod(self._wall_texture.texture, *DOOR_COLOR)
+                color = RIFLE_DOOR_COLOR if door.key_id == "rifle" else DOOR_COLOR
+                sdl2.SDL_SetTextureColorMod(self._wall_texture.texture, *color)
                 self._wall_texture.rotate_draw(rotation, x, y, scale, scale)
                 sdl2.SDL_SetTextureColorMod(self._wall_texture.texture, 255, 255, 255)
 
@@ -462,7 +464,11 @@ class FirstPersonRenderer:
             brightness = max(0.26, 1.0 / (1 + hit.distance * 0.15))
             if not hit.vertical:
                 brightness *= 0.76
-            color = DOOR_COLOR if (hit.tile_x, hit.tile_y) in world.doors else (255, 255, 255)
+            door = world.doors.get((hit.tile_x, hit.tile_y))
+            if door is None:
+                color = (255, 255, 255)
+            else:
+                color = RIFLE_DOOR_COLOR if door.key_id == "rifle" else DOOR_COLOR
             shade = tuple(round(channel * brightness) for channel in color)
             along_wall = (player.y + ray_y * hit.distance if hit.vertical
                           else player.x + ray_x * hit.distance)
