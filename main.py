@@ -46,7 +46,9 @@ class Game:
 
     def update_player(self, dt: float) -> None:
         player = self.world.player
-        turn = (pico.SDLK_q in self.held) - (pico.SDLK_e in self.held)
+        turn_left = pico.SDLK_q in self.held or pico.SDLK_LEFT in self.held
+        turn_right = pico.SDLK_e in self.held or pico.SDLK_RIGHT in self.held
+        turn = turn_left - turn_right
         player.angle = (player.angle + turn * TURN_SPEED * dt) % tau
 
         sideways = (pico.SDLK_d in self.held) - (pico.SDLK_a in self.held)
