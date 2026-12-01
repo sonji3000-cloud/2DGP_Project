@@ -12,7 +12,10 @@ from sdl2.sdlttf import TTF_SizeUTF8
 from combat import Loadout, Shotgun, StG44, Weapon
 from floor_render import FloorRenderer
 from survival import WaveDirector, WavePhase
-from world import AmmoPickup, Bullet, Enemy, GuardDog, Player, RiflePickup, ShellPickup, ShotgunPickup, VeteranSoldier, World
+from world import (
+    AmmoPickup, Bullet, Enemy, GuardDog, HealthPickup, Player, RiflePickup, ShellPickup,
+    ShotgunPickup, VeteranSoldier, World,
+)
 from raycast import cast_wall
 
 
@@ -71,6 +74,8 @@ RIFLE_PICKUP_MARKS = ((3, 13, 6, 5), (9, 12, 13, 4), (22, 13, 7, 2),
 SHOTGUN_PICKUP_MARKS = ((3, 15, 7, 5), (9, 13, 13, 4), (22, 13, 7, 2), (14, 17, 3, 3))
 SHELL_PICKUP_MARKS = ((6, 11, 4, 10), (14, 11, 4, 10), (22, 11, 4, 10))
 SHELL_COLOR = (240, 105, 84)
+HEALTH_PICKUP_MARKS = ((13, 10, 6, 12), (10, 13, 12, 6))
+HEALTH_PICKUP_BACKGROUND = (48, 93, 66)
 
 
 def create_key_sprite() -> pico.Image:
@@ -126,7 +131,8 @@ def create_ammo_sprite() -> pico.Image:
 
 
 def create_pickup_badge(marks: tuple[tuple[int, int, int, int], ...],
-                        color: tuple[int, int, int] = KEY_COLOR) -> pico.Image:
+                        color: tuple[int, int, int] = KEY_COLOR,
+                        *, background: tuple[int, int, int] = (57, 44, 26)) -> pico.Image:
     renderer = pico_canvas.renderer
     texture = sdl2.SDL_CreateTexture(renderer, sdl2.SDL_PIXELFORMAT_RGBA32,
                                      sdl2.SDL_TEXTUREACCESS_TARGET, 32, 32)
@@ -139,7 +145,7 @@ def create_pickup_badge(marks: tuple[tuple[int, int, int, int], ...],
     try:
         sdl2.SDL_SetRenderDrawColor(renderer, 0, 0, 0, 0)
         sdl2.SDL_RenderClear(renderer)
-        sdl2.SDL_SetRenderDrawColor(renderer, 57, 44, 26, 255)
+        sdl2.SDL_SetRenderDrawColor(renderer, *background, 255)
         sdl2.SDL_RenderFillRect(renderer, sdl2.SDL_Rect(1, 8, 30, 16))
         sdl2.SDL_SetRenderDrawColor(renderer, *color, 255)
         for x, y, w, h in marks:
@@ -280,6 +286,8 @@ class TopDownRenderer:
         self._rifle_pickup_sprite = create_pickup_badge(RIFLE_PICKUP_MARKS)
         self._shotgun_pickup_sprite = create_pickup_badge(SHOTGUN_PICKUP_MARKS, SHELL_COLOR)
         self._shell_pickup_sprite = create_pickup_badge(SHELL_PICKUP_MARKS, SHELL_COLOR)
+        self._health_pickup_sprite = create_pickup_badge(HEALTH_PICKUP_MARKS, SIGHT,
+                                                        background=HEALTH_PICKUP_BACKGROUND)
         self._map_tiles: tuple[str, ...] | None = None
         self._map_texture: pico.Image | None = None
         self.reset_walk()
@@ -349,6 +357,7 @@ class TopDownRenderer:
             (world.rifle_pickups, self._rifle_pickup_sprite, 0.7),
             (world.shotgun_pickups, self._shotgun_pickup_sprite, 0.7),
             (world.shell_pickups, self._shell_pickup_sprite, 0.5),
+            (world.health_pickups, self._health_pickup_sprite, 0.55),
         ):
             for pickup in pickups:
                 x, y = project(pickup.x, pickup.y)
@@ -429,6 +438,8 @@ class FirstPersonRenderer:
         self._rifle_pickup_sprite = create_pickup_badge(RIFLE_PICKUP_MARKS)
         self._shotgun_pickup_sprite = create_pickup_badge(SHOTGUN_PICKUP_MARKS, SHELL_COLOR)
         self._shell_pickup_sprite = create_pickup_badge(SHELL_PICKUP_MARKS, SHELL_COLOR)
+        self._health_pickup_sprite = create_pickup_badge(HEALTH_PICKUP_MARKS, SIGHT,
+                                                        background=HEALTH_PICKUP_BACKGROUND)
         self.reset_walk()
 
     def reset_walk(self) -> None:
@@ -490,7 +501,7 @@ class FirstPersonRenderer:
         player = world.player
         projected = []
         for item in [*world.enemies, *world.keys, *world.ammo_pickups,
-                     *world.rifle_pickups, *world.shotgun_pickups, *world.shell_pickups,
+                     *world.rifle_pickups, *world.shotgun_pickups, *world.shell_pickups, *world.health_pickups,
                      *world.enemy_bullets]:
             dx, dy = item.x - player.x, item.y - player.y
             depth = dx * facing_x + dy * facing_y
@@ -523,6 +534,8 @@ class FirstPersonRenderer:
                     sheet = self._shotgun_pickup_sprite
                 elif isinstance(item, ShellPickup):
                     sheet = self._shell_pickup_sprite
+                elif isinstance(item, HealthPickup):
+                    sheet = self._health_pickup_sprite
                 elif isinstance(item, AmmoPickup):
                     sheet = self._ammo_sprite
                 else:

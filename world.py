@@ -2,6 +2,7 @@
 
 from dataclasses import dataclass, field
 from math import ceil, floor, hypot, pi
+from random import random
 
 
 # The map is written from top to bottom. World y increases upwards.
@@ -26,6 +27,7 @@ TEST_MAP = tuple(reversed((
 
 PLAYER_RADIUS = 0.2
 ENEMY_RADIUS = 0.25
+HEALTH_DROP_CHANCE = 0.25
 KEY_NAMES = {"brass": "BRASS KEY", "rifle": "RIFLE ROOM KEY"}
 
 
@@ -46,6 +48,13 @@ class Player:
             return
         self.health = max(0, self.health - amount)
         self.hit_flash = self.HIT_FLASH_TIME
+
+    def heal(self, amount: int) -> int:
+        if self.health <= 0 or self.health >= self.MAX_HEALTH or amount <= 0:
+            return 0
+        recovered = min(amount, self.MAX_HEALTH - self.health)
+        self.health += recovered
+        return recovered
 
     def update(self, dt: float) -> None:
         self.hit_flash = max(0.0, self.hit_flash - dt)
@@ -71,6 +80,13 @@ class AmmoPickup:
     x: float
     y: float
     amount: int = 8
+
+
+@dataclass
+class HealthPickup:
+    x: float
+    y: float
+    amount: int = 25
 
 
 @dataclass
@@ -240,6 +256,7 @@ class World:
     shell_pickups: list[ShellPickup] = field(init=False)
     message: str = ""
     message_time: float = 0.0
+    health_pickups: list[HealthPickup] = field(default_factory=list)
 
     def __post_init__(self) -> None:
         self.doors = {}
@@ -297,8 +314,38 @@ class World:
         self.keys[:] = remaining
 
     def damage_enemy(self, enemy: Enemy, damage: int) -> None:
-        if enemy.take_damage(damage) and enemy.AMMO_DROP:
+        if not enemy.take_damage(damage):
+            return
+        if enemy.AMMO_DROP:
             self.ammo_pickups.append(AmmoPickup(enemy.x, enemy.y, enemy.AMMO_DROP))
+        if random() < HEALTH_DROP_CHANCE:
+            self._drop_health(enemy)
+
+    def _drop_health(self, enemy: Enemy) -> None:
+        x, y = enemy.x, enemy.y
+        if enemy.AMMO_DROP:
+            # Separate the two icons when there is free floor next to the enemy.
+            for dx, dy in ((0.45, 0), (0, 0.45), (-0.45, 0), (0, -0.45)):
+                if self._can_stand(x + dx, y + dy, 0.18):
+                    x, y = x + dx, y + dy
+                    break
+        self.health_pickups.append(HealthPickup(x, y))
+
+    def collect_health(self) -> int:
+        recovered = 0
+        remaining = []
+        for pickup in self.health_pickups:
+            amount = 0
+            if hypot(pickup.x - self.player.x, pickup.y - self.player.y) <= 0.4:
+                amount = self.player.heal(pickup.amount)
+            if amount:
+                recovered += amount
+            else:
+                remaining.append(pickup)
+        self.health_pickups[:] = remaining
+        if recovered:
+            self._show_message(f"HEALTH +{recovered}")
+        return recovered
 
     def collect_ammo(self) -> int:
         amount = 0

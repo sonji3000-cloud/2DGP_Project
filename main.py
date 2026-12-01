@@ -80,6 +80,7 @@ class Game:
         shotgun = self.loadout.shotgun
         if shotgun is not None:
             shotgun.add_ammo(self.world.collect_shells())
+        self.world.collect_health()
         if pico.SDLK_1 in pressed:
             self.loadout.select(1)
         elif pico.SDLK_2 in pressed:
