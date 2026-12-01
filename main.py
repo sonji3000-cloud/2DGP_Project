@@ -18,7 +18,7 @@ from map_data import (
     validate_map,
 )
 from raycast import cast_wall
-from render import ASSET_DIR, HEIGHT, WIDTH, AmmoHud, FirstPersonRenderer, TopDownRenderer
+from render import ASSET_DIR, HEIGHT, WIDTH, AmmoHud, FirstPersonRenderer, MainMenu, TopDownRenderer
 from survival import WaveDirector
 from world import SoundEffect, World
 
@@ -30,9 +30,11 @@ TURN_SPEED = 2.8  # Radians per second.
 MAX_FRAME_TIME = 0.05
 
 
-def read_input(held: set[int]) -> tuple[bool, set[int]]:
+def read_input(held: set[int], events: list[pico.Event] | None = None) -> tuple[bool, set[int]]:
     pressed = set()
-    for event in pico.get_events():
+    if events is None:
+        events = pico.get_events()
+    for event in events:
         if event.type == pico.SDL_QUIT:
             return False, pressed
         if event.type == pico.SDL_KEYDOWN:
@@ -152,12 +154,45 @@ class Game:
         self.waves.update(dt)
         return dx, dy
 
-    def run(self) -> None:
+    def _show_main_menu(self) -> bool:
+        menu = MainMenu()
+        selected = MainMenu.START
+        while True:
+            events = pico.get_events()
+            running, pressed = read_input(self.held, events)
+            if not running:
+                return False
+
+            move_down = pico.SDLK_DOWN in pressed
+            move_up = pico.SDLK_UP in pressed
+            selected = (selected + move_down - move_up) % len(menu.LABELS)
+            for event in events:
+                if event.type not in (pico.SDL_MOUSEMOTION, pico.SDL_MOUSEBUTTONDOWN):
+                    continue
+                option = menu.option_at(event.x, HEIGHT - 1 - event.y)
+                if option is None:
+                    continue
+                if event.type == pico.SDL_MOUSEMOTION:
+                    selected = option
+                elif event.button == pico.SDL_BUTTON_LEFT:
+                    return option == MainMenu.START
+
+            if pico.SDLK_RETURN in pressed or pico.SDLK_KP_ENTER in pressed:
+                return selected == MainMenu.START
+
+            pico.clear_canvas()
+            menu.draw(selected)
+            pico.update_canvas()
+
+    def run(self, *, show_menu: bool = True) -> None:
         pico.open_canvas(WIDTH, HEIGHT, sync=True)
         top_down_renderer = None
         first_person_renderer = None
         ammo_hud = None
         try:
+            if show_menu and not self._show_main_menu():
+                return
+            self.held.clear()
             if pico.Mix_QuerySpec(None, None, None):
                 # Allow overlapping enemy cues and automatic fire during waves.
                 pico.Mix_AllocateChannels(32)
@@ -220,6 +255,7 @@ def parse_args(argv: list[str] | None = None) -> argparse.Namespace:
     parser = argparse.ArgumentParser(description="PicoStein 게임 실행")
     parser.add_argument("--map", dest="map_path", default=None,
                         help="불러올 생존 맵 JSON 파일 경로 (기본값: maps/survival.json)")
+    parser.add_argument("--skip-menu", action="store_true", help="메인 메뉴를 건너뛰고 바로 플레이")
     return parser.parse_args(argv)
 
 
@@ -230,7 +266,7 @@ def main(argv: list[str] | None = None) -> int:
     except MapFormatError as exc:
         print(str(exc), file=sys.stderr)
         return 1
-    Game(map_data=map_data).run()
+    Game(map_data=map_data).run(show_menu=not args.skip_menu)
     return 0
 
 

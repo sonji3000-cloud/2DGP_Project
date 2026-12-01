@@ -31,6 +31,7 @@ FOV = pi / 3
 CAMERA_PLANE = tan(FOV / 2)
 NEAR = 0.01
 ASSET_DIR = Path(__file__).resolve().parent / "assets"
+FONT_PATH = Path(pico.__file__).resolve().parent / "data" / "ConsolaMalgun.ttf"
 TEXTURE_DIR = ASSET_DIR / "textures"
 FLOOR_TEXTURE_PATH = TEXTURE_DIR / "floor_stone_flags.png"
 ENEMY_SPRITE = "enemy_wehrmacht_infantry_pistol"
@@ -168,11 +169,77 @@ def sheet_cell(sheet: pico.Image, frame: int, width: int, height: int) -> tuple[
     return column * width, sheet.h - (row + 1) * height
 
 
+class MainMenu:
+    START = 0
+    LABELS = ("START GAME", "QUIT")
+    BUTTON_BOUNDS = ((52, 222, 371, 276), (52, 155, 371, 209))
+    ART_LEFT = 429
+
+    def __init__(self) -> None:
+        self._wall = pico.load_image(str(TEXTURE_DIR / "wall_stone_blocks.png"))
+        self._guard = pico.load_image(str(ASSET_DIR / f"{ENEMY_SPRITE}_first_person.png"))
+        self._title = pico.load_font(str(FONT_PATH), 63)
+        self._button_font = pico.load_font(str(FONT_PATH), 25)
+        self._caption = pico.load_font(str(FONT_PATH), 16)
+
+    @classmethod
+    def option_at(cls, x: int, y: int) -> int | None:
+        for index, (left, bottom, right, top) in enumerate(cls.BUTTON_BOUNDS):
+            if left <= x <= right and bottom <= y <= top:
+                return index
+        return None
+
+    def draw(self, selected: int) -> None:
+        fill_rect(0, 0, WIDTH - 1, HEIGHT - 1, (16, 19, 21))
+        self._draw_art()
+        fill_rect(self.ART_LEFT - 1, 0, self.ART_LEFT, HEIGHT - 1, (76, 59, 47))
+        fill_rect(52, 463, 107, 466, (203, 136, 77))
+        self._title.draw(49, 406, "PICOSTEIN", (244, 229, 204))
+        self._caption.draw(52, 352, "Survive the waves. Reach the exit.", (180, 171, 158))
+
+        for index, (label, bounds) in enumerate(zip(self.LABELS, self.BUTTON_BOUNDS)):
+            left, bottom, right, top = bounds
+            active = index == selected
+            background = (101, 57, 35) if active else (28, 31, 34)
+            border = (211, 147, 86) if active else (68, 65, 61)
+            color = (255, 239, 212) if active else (198, 190, 178)
+            fill_rect(*bounds, background)
+            pico.draw_rectangle(*bounds, *border)
+            if active:
+                fill_rect(left + 1, bottom + 1, left + 4, top - 1, border)
+                self._button_font.draw(right - 35, (bottom + top) // 2, ">", color)
+            self._button_font.draw(left + 21, (bottom + top) // 2, label, color)
+
+        fill_rect(52, 111, 371, 111, (63, 55, 48))
+        self._caption.draw(52, 88, "UP/DOWN  MOVE   ENTER  SELECT", (170, 162, 151))
+
+    def _draw_art(self) -> None:
+        # The same stone and sprite palette as the game, lit as a guard post.
+        tile_width = 133
+        for row, bottom in enumerate(range(101, HEIGHT, 120)):
+            for column, light in enumerate((70, 103, 154, 92)):
+                brightness = max(38, light - abs(row - 2) * 16)
+                sdl2.SDL_SetTextureColorMod(self._wall.texture, brightness,
+                                           brightness * 4 // 5, brightness * 2 // 3)
+                self._wall.draw_to_origin(self.ART_LEFT + 1 + column * tile_width,
+                                          bottom, tile_width, 120)
+
+        fill_rect(self.ART_LEFT + 1, 0, WIDTH - 1, 101, (24, 23, 22))
+        fill_rect(self.ART_LEFT + 1, 101, WIDTH - 1, 103, (53, 44, 39))
+        pico.draw_rectangle(481, 46, 913, 529, 106, 75, 57)
+        fill_rect(604, 55, 827, 62, (17, 16, 17))
+        fill_rect(633, 50, 798, 54, (19, 18, 19))
+
+        cell = FIRST_PERSON_ENEMY_CELL
+        left, bottom = sheet_cell(self._guard, 5, cell, cell)
+        sdl2.SDL_SetTextureColorMod(self._guard.texture, 235, 219, 198)
+        self._guard.clip_draw(left, bottom, cell, cell, 712, 285, 474, 474)
+
+
 class AmmoHud:
     def __init__(self) -> None:
-        font_path = Path(pico.__file__).resolve().parent / "data" / "ConsolaMalgun.ttf"
-        self._font = pico.load_font(str(font_path), 20)
-        self._result_font = pico.load_font(str(font_path), 52)
+        self._font = pico.load_font(str(FONT_PATH), 20)
+        self._result_font = pico.load_font(str(FONT_PATH), 52)
 
     def draw(self, loadout: Loadout) -> None:
         weapon = loadout.active

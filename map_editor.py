@@ -369,7 +369,7 @@ class MapEditor:
             save_map(map_data, target)
 
         proc = subprocess.Popen(
-            [sys.executable, str(PROJECT_DIR / "main.py"), "--map", str(target)],
+            [sys.executable, str(PROJECT_DIR / "main.py"), "--map", str(target), "--skip-menu"],
             cwd=str(PROJECT_DIR),
         )
         return {
