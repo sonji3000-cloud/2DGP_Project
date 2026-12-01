@@ -8,6 +8,7 @@ import pico2d as pico
 from combat import EnemyCombat, Loadout
 from raycast import cast_wall
 from render import HEIGHT, WIDTH, AmmoHud, FirstPersonRenderer, TopDownRenderer
+from survival import SURVIVAL_MAP, WaveDirector
 from world import World
 
 
@@ -38,7 +39,8 @@ class Game:
         self._reset_run()
 
     def _reset_run(self) -> None:
-        self.world = World()
+        self.world = World(tiles=SURVIVAL_MAP)
+        self.waves = WaveDirector(self.world)
         self.loadout = Loadout()
         self.enemy_combat = EnemyCombat()
         self.held.clear()
@@ -93,6 +95,7 @@ class Game:
                             fire_held=pico.SDLK_SPACE in self.held,
                             reload_pressed=pico.SDLK_r in pressed)
         self.enemy_combat.update(self.world, dt)
+        self.waves.update(dt)
         return player.x - previous_x, player.y - previous_y
 
     def run(self) -> None:
@@ -137,7 +140,9 @@ class Game:
                 ammo_hud.draw_damage_flash(player)
                 ammo_hud.draw_health(player)
                 ammo_hud.draw(self.loadout)
-                ammo_hud.draw_interactions(self.world)
+                ammo_hud.draw_interactions(self.world, show_door_hint=False)
+                if not self.first_person:
+                    ammo_hud.draw_wave_status(self.waves)
                 pico.update_canvas()
         finally:
             # Release sprite textures before Pico2d destroys its renderer.

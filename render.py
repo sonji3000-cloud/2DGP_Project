@@ -11,6 +11,7 @@ from sdl2.sdlttf import TTF_SizeUTF8
 
 from combat import Loadout, Shotgun, StG44, Weapon
 from floor_render import FloorRenderer
+from survival import WaveDirector, WavePhase
 from world import AmmoPickup, Bullet, Enemy, GuardDog, Player, RiflePickup, ShellPickup, ShotgunPickup, VeteranSoldier, World
 from raycast import cast_wall
 
@@ -221,13 +222,16 @@ class AmmoHud:
         finally:
             sdl2.SDL_SetRenderDrawBlendMode(renderer, previous_blend)
 
-    def draw_interactions(self, world: World) -> None:
-        fill_rect(12, HEIGHT - 46, 548, HEIGHT - 12, BACKGROUND)
-        key_state = "YES" if "brass" in world.player.keys else "NO"
-        self._font.draw(24, HEIGHT - 29, f"BRASS KEY {key_state}    [F] OPEN DOOR", KEY_COLOR)
+    def draw_interactions(self, world: World, *, show_door_hint: bool = True) -> None:
+        top = HEIGHT - 12
+        if show_door_hint:
+            fill_rect(12, top - 34, 548, top, BACKGROUND)
+            key_state = "YES" if "brass" in world.player.keys else "NO"
+            self._font.draw(24, top - 17, f"BRASS KEY {key_state}    [F] OPEN DOOR", KEY_COLOR)
+            top -= 36
         if world.message_time > 0:
-            fill_rect(12, HEIGHT - 82, 548, HEIGHT - 48, BACKGROUND)
-            self._font.draw(24, HEIGHT - 65, world.message, SIGHT)
+            fill_rect(12, top - 34, 548, top, BACKGROUND)
+            self._font.draw(24, top - 17, world.message, SIGHT)
 
     def draw_death_screen(self) -> None:
         center_x, center_y = WIDTH // 2, HEIGHT // 2
@@ -238,6 +242,18 @@ class AmmoHud:
         fill_rect(center_x - 122, center_y - 36, center_x + 122, center_y + 4, (72, 38, 39))
         self._draw_centered(self._font, center_y - 16, "[ENTER] RESTART", SIGHT)
         self._draw_centered(self._font, center_y - 68, "[ESC] QUIT", SIGHT)
+
+    def draw_wave_status(self, waves: WaveDirector) -> None:
+        left = WIDTH - 268
+        fill_rect(left, HEIGHT - 68, WIDTH - 12, HEIGHT - 12, BACKGROUND)
+        self._font.draw(left + 12, HEIGHT - 29, f"WAVE {waves.number}/{waves.total}", KEY_COLOR)
+        if waves.phase is WavePhase.PREPARING:
+            label = f"START IN {ceil(waves.wait)}s"
+        elif waves.phase is WavePhase.COMPLETE:
+            label = "ALL WAVES CLEARED"
+        else:
+            label = f"LEFT {waves.remaining:02d}  ALIVE {waves.alive:02d}"
+        self._font.draw(left + 12, HEIGHT - 53, label, SIGHT)
 
     @staticmethod
     def _draw_centered(font: pico.Font, y: int, label: str, color: tuple[int, int, int]) -> None:
