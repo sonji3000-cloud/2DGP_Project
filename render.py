@@ -62,6 +62,7 @@ TOP_DOWN_WALK_CYCLE_DISTANCE = 2.1  # World units per walk cycle.
 TOP_DOWN_LASER = (207, 58, 49)
 TOP_DOWN_LASER_DOT = (255, 108, 91)
 KEY_COLOR = (235, 188, 71)
+RIFLE_KEY_COLOR = (132, 207, 255)
 DOOR_COLOR = (173, 120, 57)
 RIFLE_DOOR_COLOR = (97, 153, 199)
 HEALTH_COLOR = (148, 182, 118)
@@ -78,7 +79,7 @@ HEALTH_PICKUP_MARKS = ((13, 10, 6, 12), (10, 13, 12, 6))
 HEALTH_PICKUP_BACKGROUND = (48, 93, 66)
 
 
-def create_key_sprite() -> pico.Image:
+def create_key_sprite(color: tuple[int, int, int] = KEY_COLOR) -> pico.Image:
     renderer = pico_canvas.renderer
     texture = sdl2.SDL_CreateTexture(renderer, sdl2.SDL_PIXELFORMAT_RGBA32,
                                      sdl2.SDL_TEXTUREACCESS_TARGET, 32, 32)
@@ -91,7 +92,7 @@ def create_key_sprite() -> pico.Image:
     try:
         sdl2.SDL_SetRenderDrawColor(renderer, 0, 0, 0, 0)
         sdl2.SDL_RenderClear(renderer)
-        sdl2.SDL_SetRenderDrawColor(renderer, *KEY_COLOR, 255)
+        sdl2.SDL_SetRenderDrawColor(renderer, *color, 255)
         for rect in (sdl2.SDL_Rect(3, 9, 12, 12), sdl2.SDL_Rect(4, 10, 10, 10)):
             sdl2.SDL_RenderDrawRect(renderer, rect)
         for rect in (sdl2.SDL_Rect(14, 13, 15, 4), sdl2.SDL_Rect(24, 16, 4, 6)):
@@ -229,16 +230,14 @@ class AmmoHud:
         finally:
             sdl2.SDL_SetRenderDrawBlendMode(renderer, previous_blend)
 
-    def draw_interactions(self, world: World, *, show_door_hint: bool = True) -> None:
-        top = HEIGHT - 12
-        if show_door_hint:
-            fill_rect(12, top - 34, 548, top, BACKGROUND)
-            key_state = "YES" if "brass" in world.player.keys else "NO"
-            self._font.draw(24, top - 17, f"BRASS KEY {key_state}    [F] OPEN DOOR", KEY_COLOR)
-            top -= 36
+    def draw_interactions(self, world: World) -> None:
+        fill_rect(12, HEIGHT - 46, 548, HEIGHT - 12, BACKGROUND)
+        brass = "YES" if "brass" in world.player.keys else "NO"
+        rifle = "YES" if "rifle" in world.player.keys else "NO"
+        self._font.draw(24, HEIGHT - 29, f"BRASS KEY {brass}  RIFLE KEY {rifle}  [F] OPEN", KEY_COLOR)
         if world.message_time > 0:
-            fill_rect(12, top - 34, 548, top, BACKGROUND)
-            self._font.draw(24, top - 17, world.message, SIGHT)
+            fill_rect(12, HEIGHT - 82, 548, HEIGHT - 48, BACKGROUND)
+            self._font.draw(24, HEIGHT - 65, world.message, SIGHT)
 
     def draw_death_screen(self) -> None:
         center_x, center_y = WIDTH // 2, HEIGHT // 2
@@ -282,6 +281,7 @@ class TopDownRenderer:
         self._dog_sheet = pico.load_image(str(ASSET_DIR / f"{GUARD_DOG_SPRITE}_top_down.png"))
         self._veteran_sheet = pico.load_image(str(ASSET_DIR / f"{VETERAN_SPRITE}_top_down.png"))
         self._key_sprite = create_key_sprite()
+        self._rifle_key_sprite = create_key_sprite(RIFLE_KEY_COLOR)
         self._ammo_sprite = create_ammo_sprite()
         self._rifle_pickup_sprite = create_pickup_badge(RIFLE_PICKUP_MARKS)
         self._shotgun_pickup_sprite = create_pickup_badge(SHOTGUN_PICKUP_MARKS, SHELL_COLOR)
@@ -332,7 +332,8 @@ class TopDownRenderer:
 
         for key in world.keys:
             x, y = project(key.x, key.y)
-            self._key_sprite.rotate_draw(rotation, x, y, scale * 0.6, scale * 0.6)
+            sprite = self._rifle_key_sprite if key.key_id == "rifle" else self._key_sprite
+            sprite.rotate_draw(rotation, x, y, scale * 0.6, scale * 0.6)
 
         for enemy in world.enemies:
             x, y = project(enemy.x, enemy.y)
@@ -434,6 +435,7 @@ class FirstPersonRenderer:
         self._dog_sheet = pico.load_image(str(ASSET_DIR / f"{GUARD_DOG_SPRITE}_first_person.png"))
         self._veteran_sheet = pico.load_image(str(ASSET_DIR / f"{VETERAN_SPRITE}_first_person.png"))
         self._key_sprite = create_key_sprite()
+        self._rifle_key_sprite = create_key_sprite(RIFLE_KEY_COLOR)
         self._ammo_sprite = create_ammo_sprite()
         self._rifle_pickup_sprite = create_pickup_badge(RIFLE_PICKUP_MARKS)
         self._shotgun_pickup_sprite = create_pickup_badge(SHOTGUN_PICKUP_MARKS, SHELL_COLOR)
@@ -539,7 +541,7 @@ class FirstPersonRenderer:
                 elif isinstance(item, AmmoPickup):
                     sheet = self._ammo_sprite
                 else:
-                    sheet = self._key_sprite
+                    sheet = self._rifle_key_sprite if item.key_id == "rifle" else self._key_sprite
                 cell = sheet.w
                 world_size = 0.4 if isinstance(item, (RiflePickup, ShotgunPickup)) else 0.3
                 frame = 0

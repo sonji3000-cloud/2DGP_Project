@@ -257,6 +257,7 @@ class World:
     message: str = ""
     message_time: float = 0.0
     health_pickups: list[HealthPickup] = field(default_factory=list)
+    last_defeat_position: tuple[float, float] | None = field(default=None, init=False)
 
     def __post_init__(self) -> None:
         self.doors = {}
@@ -316,10 +317,28 @@ class World:
     def damage_enemy(self, enemy: Enemy, damage: int) -> None:
         if not enemy.take_damage(damage):
             return
+        self.last_defeat_position = enemy.x, enemy.y
         if enemy.AMMO_DROP:
             self.ammo_pickups.append(AmmoPickup(enemy.x, enemy.y, enemy.AMMO_DROP))
         if random() < HEALTH_DROP_CHANCE:
             self._drop_health(enemy)
+
+    def drop_wave_key(self, key_id: str) -> None:
+        if key_id in self.player.keys or any(key.key_id == key_id for key in self.keys):
+            return
+
+        x, y = self.last_defeat_position or (self.player.x, self.player.y)
+        pickups = [*self.ammo_pickups, *self.health_pickups, *self.keys]
+        for dx, dy in ((0, 0), (0.45, 0), (0, 0.45), (-0.45, 0), (0, -0.45)):
+            nearby_x, nearby_y = x + dx, y + dy
+            if not self._can_stand(nearby_x, nearby_y, PLAYER_RADIUS):
+                continue
+            if all(hypot(item.x - nearby_x, item.y - nearby_y) >= 0.38 for item in pickups):
+                x, y = nearby_x, nearby_y
+                break
+
+        self.keys.append(KeyPickup(x, y, key_id))
+        self._show_message(f"WAVE CLEARED - {KEY_NAMES.get(key_id, 'KEY')} DROPPED")
 
     def _drop_health(self, enemy: Enemy) -> None:
         x, y = enemy.x, enemy.y

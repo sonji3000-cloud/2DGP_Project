@@ -141,7 +141,7 @@ class Game:
                 ammo_hud.draw_damage_flash(player)
                 ammo_hud.draw_health(player)
                 ammo_hud.draw(self.loadout)
-                ammo_hud.draw_interactions(self.world, show_door_hint=False)
+                ammo_hud.draw_interactions(self.world)
                 if not self.first_person:
                     ammo_hud.draw_wave_status(self.waves)
                 pico.update_canvas()

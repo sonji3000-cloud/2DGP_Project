@@ -47,19 +47,21 @@ class Wave:
     enemies: tuple[type[Enemy], ...]
     interval: float
     max_alive: int
+    reward_key: str | None
 
 
-def _wave(soldiers: int, dogs: int, veterans: int, interval: float, max_alive: int) -> Wave:
+def _wave(soldiers: int, dogs: int, veterans: int, interval: float, max_alive: int,
+          reward_key: str | None = None) -> Wave:
     groups = ((Enemy, soldiers), (GuardDog, dogs), (VeteranSoldier, veterans))
     roster = tuple(kind for i in range(max(soldiers, dogs, veterans))
                    for kind, count in groups if i < count)
-    return Wave(roster, interval, max_alive)
+    return Wave(roster, interval, max_alive, reward_key)
 
 
 WAVES = (
     _wave(4, 0, 0, 3.0, 4),
-    _wave(5, 1, 0, 2.6, 5),
-    _wave(5, 2, 1, 2.3, 6),
+    _wave(5, 1, 0, 2.6, 5, reward_key="brass"),
+    _wave(5, 2, 1, 2.3, 6, reward_key="rifle"),
     _wave(6, 2, 2, 2.0, 8),
     _wave(6, 3, 2, 1.9, 8),
     _wave(7, 2, 3, 1.8, 9),
@@ -102,6 +104,8 @@ class WaveDirector:
             return
 
         if self.phase is WavePhase.ACTIVE and self.remaining == 0:
+            if self._current.reward_key is not None:
+                self.world.drop_wave_key(self._current.reward_key)
             if self.number == self.total:
                 self.phase = WavePhase.COMPLETE
             else:

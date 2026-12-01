@@ -137,6 +137,39 @@ class SurvivalTests(unittest.TestCase):
         self.assertIs(self.waves.phase, WavePhase.COMPLETE)
         self.assertEqual(self.waves.alive, 0)
 
+    def test_wave_rewards_drop_once_and_unlock_the_corresponding_rooms(self):
+        for number, reward, door_tile in ((1, None, None), (2, 'brass', (10, 4)),
+                                          (3, 'rifle', (15, 8))):
+            self.assertEqual(self.waves.number, number)
+            for _ in range(200):
+                self.waves.update(0.25)
+                if self.waves.number != number:
+                    break
+                self.assertFalse(self.world.keys)
+                for enemy in self.world.enemies:
+                    if enemy.alive:
+                        self.world.damage_enemy(enemy, 200)
+            else:
+                self.fail(f'Wave {number} did not finish')
+
+            if reward is None:
+                self.assertFalse(self.world.keys)
+                continue
+
+            self.waves.update(4.0)  # The next wave may start before the player collects the key.
+            key, = self.world.keys
+            self.assertEqual(key.key_id, reward)
+            x, y = self.world.last_defeat_position
+            self.assertLessEqual(hypot(key.x - x, key.y - y), 0.46)
+            self.world.open_door(*door_tile)
+            self.assertFalse(self.world.doors[door_tile].is_open)
+            self.world.player.x, self.world.player.y = key.x, key.y
+            self.world.update(0)
+            self.assertFalse(self.world.keys)
+            self.assertIn(reward, self.world.player.keys)
+            self.world.open_door(*door_tile)
+            self.assertTrue(self.world.doors[door_tile].is_open)
+
 
 if __name__ == '__main__':
     unittest.main()
