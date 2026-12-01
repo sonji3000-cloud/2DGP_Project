@@ -9,9 +9,9 @@ import sdl2
 from pico2d import pico2d as pico_canvas
 from sdl2.sdlttf import TTF_SizeUTF8
 
-from combat import Pistol
+from combat import Loadout, StG44, Weapon
 from floor_render import FloorRenderer
-from world import AmmoPickup, Bullet, Enemy, GuardDog, Player, VeteranSoldier, World
+from world import AmmoPickup, Bullet, Enemy, GuardDog, Player, RiflePickup, VeteranSoldier, World
 from raycast import cast_wall
 
 
@@ -35,16 +35,19 @@ VETERAN_SPRITE = "enemy_ss_officer"
 ENEMY_HIT_COLOR = (255, 55, 55)
 FIRST_PERSON_ENEMY_CELL = 96
 PISTOL_SHEET_PATH = ASSET_DIR / "luger_p08_first_person.png"
-PISTOL_CELL_WIDTH = 160
-PISTOL_CELL_HEIGHT = 128
+WEAPON_CELL_WIDTH = 160
+WEAPON_CELL_HEIGHT = 128
 PISTOL_SCALE = 2
+RIFLE_SCALE = 2.5
 # Front and rear sight positions in the idle cell, measured from its top left.
 PISTOL_FRONT_SIGHT = (52, 45)
 PISTOL_REAR_SIGHT = (68, 64)
-PISTOL_BOB_CYCLE_DISTANCE = 2.4  # World units per sway cycle.
-PISTOL_BOB_HORIZONTAL = 3  # Pixels.
-PISTOL_BOB_VERTICAL = 4  # Pixels.
-PISTOL_BOB_RESPONSE = 14.0  # Per second.
+RIFLE_FRONT_SIGHT = (38, 38)
+RIFLE_REAR_SIGHT = (74, 56)
+WEAPON_BOB_CYCLE_DISTANCE = 2.4  # World units per sway cycle.
+WEAPON_BOB_HORIZONTAL = 3  # Pixels.
+WEAPON_BOB_VERTICAL = 4  # Pixels.
+WEAPON_BOB_RESPONSE = 14.0  # Per second.
 TOP_DOWN_CELL_SIZE = 64
 TOP_DOWN_TILE_SIZE = 55  # Screen pixels per tile, independent of map size.
 TOP_DOWN_WALK_FRAMES = 6
@@ -112,6 +115,31 @@ def create_ammo_sprite() -> pico.Image:
     return image
 
 
+def create_rifle_pickup_sprite() -> pico.Image:
+    renderer = pico_canvas.renderer
+    texture = sdl2.SDL_CreateTexture(renderer, sdl2.SDL_PIXELFORMAT_RGBA32,
+                                     sdl2.SDL_TEXTUREACCESS_TARGET, 32, 32)
+    if not texture:
+        raise OSError(sdl2.SDL_GetError().decode("utf-8", errors="replace"))
+    image = pico.Image(texture)
+    previous = sdl2.SDL_GetRenderTarget(renderer)
+    if sdl2.SDL_SetRenderTarget(renderer, texture) != 0:
+        raise OSError(sdl2.SDL_GetError().decode("utf-8", errors="replace"))
+    try:
+        sdl2.SDL_SetRenderDrawColor(renderer, 0, 0, 0, 0)
+        sdl2.SDL_RenderClear(renderer)
+        sdl2.SDL_SetRenderDrawColor(renderer, 57, 44, 26, 255)
+        sdl2.SDL_RenderFillRect(renderer, sdl2.SDL_Rect(1, 8, 30, 16))
+        sdl2.SDL_SetRenderDrawColor(renderer, *KEY_COLOR, 255)
+        for x, y, w, h in ((3, 13, 6, 5), (9, 12, 13, 4), (22, 13, 7, 2),
+                           (12, 16, 3, 3), (17, 16, 4, 4), (18, 20, 4, 2)):
+            sdl2.SDL_RenderFillRect(renderer, sdl2.SDL_Rect(x, y, w, h))
+    finally:
+        sdl2.SDL_SetRenderTarget(renderer, previous)
+    sdl2.SDL_SetTextureBlendMode(texture, sdl2.SDL_BLENDMODE_BLEND)
+    return image
+
+
 def fill_rect(x1, y1, x2, y2, color):
     pico.draw_rectangle(x1, y1, x2, y2, *color, filled=True)
 
@@ -128,19 +156,22 @@ class AmmoHud:
         self._font = pico.load_font(str(font_path), 20)
         self._death_font = pico.load_font(str(font_path), 52)
 
-    def draw(self, pistol: Pistol) -> None:
-        fill_rect(12, 12, 324, 46, BACKGROUND)
-        label = f"AMMO {pistol.rounds:02d} / {pistol.reserve:02d}"
+    def draw(self, loadout: Loadout) -> None:
+        weapon = loadout.active
+        fill_rect(12, 12, 418, 68 if loadout.rifle else 46, BACKGROUND)
+        label = f"{weapon.NAME}  {weapon.rounds:02d} / {weapon.reserve:02d}"
         color = SIGHT
-        if pistol.reloading:
+        if weapon.reloading:
             label += "  RELOADING"
             color = SHOT
-        elif pistol.reserve and pistol.rounds < pistol.MAGAZINE_SIZE:
+        elif weapon.reserve and weapon.rounds < weapon.MAGAZINE_SIZE:
             label += "  [R] RELOAD"
-        elif pistol.rounds == 0:
+        elif weapon.rounds == 0:
             label += "  NO AMMO"
             color = SHOT
         self._font.draw(24, 29, label, color)
+        if loadout.rifle:
+            self._font.draw(24, 53, "[1] LUGER P08   [2] STG 44", SIGHT)
 
     def draw_health(self, player: Player) -> None:
         left, right = WIDTH - 268, WIDTH - 12
@@ -208,11 +239,13 @@ class TopDownRenderer:
         self._player_sheet = pico.load_image(str(ASSET_DIR / "luger_p08_top_down.png"))
         self._upper_sheet = pico.load_image(str(ASSET_DIR / "luger_p08_top_down_upper.png"))
         self._walk_sheet = pico.load_image(str(ASSET_DIR / "luger_p08_top_down_walk.png"))
+        self._rifle_sheet = pico.load_image(str(ASSET_DIR / "stg44_top_down.png"))
         self._enemy_sheet = pico.load_image(str(ASSET_DIR / f"{ENEMY_SPRITE}_top_down.png"))
         self._dog_sheet = pico.load_image(str(ASSET_DIR / f"{GUARD_DOG_SPRITE}_top_down.png"))
         self._veteran_sheet = pico.load_image(str(ASSET_DIR / f"{VETERAN_SPRITE}_top_down.png"))
         self._key_sprite = create_key_sprite()
         self._ammo_sprite = create_ammo_sprite()
+        self._rifle_pickup_sprite = create_rifle_pickup_sprite()
         self._map_tiles: tuple[str, ...] | None = None
         self._map_texture: pico.Image | None = None
         self.reset_walk()
@@ -229,7 +262,7 @@ class TopDownRenderer:
             self._walk_distance = (self._walk_distance + distance) % TOP_DOWN_WALK_CYCLE_DISTANCE
             self._walk_angle = atan2(dy, dx)
 
-    def draw(self, world: World, pistol_frame: int) -> None:
+    def draw(self, world: World, weapon: Weapon) -> None:
         fill_rect(0, 0, WIDTH - 1, HEIGHT - 1, BACKGROUND)
         scale = TOP_DOWN_TILE_SIZE
         player = world.player
@@ -277,7 +310,11 @@ class TopDownRenderer:
             x, y = project(pickup.x, pickup.y)
             self._ammo_sprite.rotate_draw(rotation, x, y, scale * 0.5, scale * 0.5)
 
-        laser_x, laser_y = project(*Pistol.aim_point(world))
+        for pickup in world.rifle_pickups:
+            x, y = project(pickup.x, pickup.y)
+            self._rifle_pickup_sprite.draw(x, y, scale * 0.7, scale * 0.7)
+
+        laser_x, laser_y = project(*weapon.aim_point(world))
         laser_x, laser_y = round(laser_x), round(laser_y)
         pico.draw_line(center_x, center_y, laser_x, laser_y, *TOP_DOWN_LASER)
         fill_rect(laser_x - 1, laser_y - 1, laser_x + 1, laser_y + 1, TOP_DOWN_LASER_DOT)
@@ -290,14 +327,16 @@ class TopDownRenderer:
             x, y = project(bullet.x, bullet.y)
             fill_rect(x - 2, y - 2, x + 2, y + 2, ENEMY_SHOT)
 
-        if self._walking:
+        if isinstance(weapon, StG44):
+            player_sheet = self._rifle_sheet
+        elif self._walking:
             walk_frame = int(TOP_DOWN_WALK_FRAMES * self._walk_distance / TOP_DOWN_WALK_CYCLE_DISTANCE)
             self._draw_frame(self._walk_sheet, walk_frame, center_x, center_y,
                              self._walk_angle + rotation, scale)
             player_sheet = self._upper_sheet
         else:
             player_sheet = self._player_sheet
-        self._draw_frame(player_sheet, pistol_frame, center_x, center_y, pi / 2, scale)
+        self._draw_frame(player_sheet, weapon.sprite_frame, center_x, center_y, pi / 2, scale)
 
     def _cache_map(self, world: World, scale: int) -> None:
         # Rotate the tiles as one image to avoid gaps along separately rotated edges.
@@ -334,11 +373,13 @@ class FirstPersonRenderer:
         self._wall_texture = pico.load_image(str(TEXTURE_DIR / "wall_stone_blocks.png"))
         self._floor = FloorRenderer(FLOOR_TEXTURE_PATH, WIDTH, HEIGHT, CAMERA_PLANE)
         self.pistol_sheet = pico.load_image(str(PISTOL_SHEET_PATH))
+        self._rifle_sheet = pico.load_image(str(ASSET_DIR / "stg44_first_person.png"))
         self._enemy_sheet = pico.load_image(str(ASSET_DIR / f"{ENEMY_SPRITE}_first_person.png"))
         self._dog_sheet = pico.load_image(str(ASSET_DIR / f"{GUARD_DOG_SPRITE}_first_person.png"))
         self._veteran_sheet = pico.load_image(str(ASSET_DIR / f"{VETERAN_SPRITE}_first_person.png"))
         self._key_sprite = create_key_sprite()
         self._ammo_sprite = create_ammo_sprite()
+        self._rifle_pickup_sprite = create_rifle_pickup_sprite()
         self.reset_walk()
 
     def reset_walk(self) -> None:
@@ -346,12 +387,12 @@ class FirstPersonRenderer:
         self._walk_amount = 0.0
 
     def update_walk(self, distance: float, dt: float) -> None:
-        self._walk_phase = (self._walk_phase + tau * distance / PISTOL_BOB_CYCLE_DISTANCE) % tau
+        self._walk_phase = (self._walk_phase + tau * distance / WEAPON_BOB_CYCLE_DISTANCE) % tau
         target = 1.0 if distance > 1e-6 else 0.0
-        blend = 1 - exp(-PISTOL_BOB_RESPONSE * dt)
+        blend = 1 - exp(-WEAPON_BOB_RESPONSE * dt)
         self._walk_amount += (target - self._walk_amount) * blend
 
-    def draw(self, world: World, pistol_frame: int) -> None:
+    def draw(self, world: World, weapon: Weapon) -> None:
         horizon = HEIGHT // 2
         fill_rect(0, horizon, WIDTH - 1, HEIGHT - 1, CEILING)
 
@@ -390,12 +431,13 @@ class FirstPersonRenderer:
                            horizon, right - left, wall_height)
 
         self._draw_objects(world, facing_x, facing_y, focal_length, depths)
-        self._draw_pistol(pistol_frame)
+        self._draw_weapon(weapon)
 
     def _draw_objects(self, world, facing_x, facing_y, focal_length, depths):
         player = world.player
         projected = []
-        for item in [*world.enemies, *world.keys, *world.ammo_pickups, *world.enemy_bullets]:
+        for item in [*world.enemies, *world.keys, *world.ammo_pickups,
+                     *world.rifle_pickups, *world.enemy_bullets]:
             dx, dy = item.x - player.x, item.y - player.y
             depth = dx * facing_x + dy * facing_y
             if depth > NEAR:
@@ -421,9 +463,14 @@ class FirstPersonRenderer:
                 frame = item.sprite_frame
                 color = ENEMY_HIT_COLOR if item.hit_flash > 0 else (255, 255, 255)
             else:
-                sheet = self._ammo_sprite if isinstance(item, AmmoPickup) else self._key_sprite
+                if isinstance(item, RiflePickup):
+                    sheet = self._rifle_pickup_sprite
+                elif isinstance(item, AmmoPickup):
+                    sheet = self._ammo_sprite
+                else:
+                    sheet = self._key_sprite
                 cell = sheet.w
-                world_size = 0.3
+                world_size = 0.4 if isinstance(item, RiflePickup) else 0.3
                 frame = 0
                 color = (255, 255, 255)
             center_y = HEIGHT / 2 + focal_length * (world_size / 2 - 0.5) / depth
@@ -473,23 +520,32 @@ class FirstPersonRenderer:
                 span_right = min(right, (column + 1) * column_width) - 1
                 fill_rect(span_left, bottom, span_right, top, ENEMY_SHOT)
 
-    def _draw_pistol(self, frame: int) -> None:
+    def _draw_weapon(self, weapon: Weapon) -> None:
         center_x, center_y = WIDTH // 2, HEIGHT // 2
-        left, bottom = sheet_cell(self.pistol_sheet, frame, PISTOL_CELL_WIDTH, PISTOL_CELL_HEIGHT)
-        draw_width = PISTOL_CELL_WIDTH * PISTOL_SCALE
-        draw_height = PISTOL_CELL_HEIGHT * PISTOL_SCALE
-        front_x, front_y = PISTOL_FRONT_SIGHT
-        rear_x, rear_y = PISTOL_REAR_SIGHT
-        crosshair_row = PISTOL_CELL_HEIGHT - center_y / PISTOL_SCALE
+        frame = weapon.sprite_frame
+        if isinstance(weapon, StG44):
+            sheet = self._rifle_sheet
+            scale = RIFLE_SCALE
+            front_x, front_y = RIFLE_FRONT_SIGHT
+            rear_x, rear_y = RIFLE_REAR_SIGHT
+        else:
+            sheet = self.pistol_sheet
+            scale = PISTOL_SCALE
+            front_x, front_y = PISTOL_FRONT_SIGHT
+            rear_x, rear_y = PISTOL_REAR_SIGHT
+        left, bottom = sheet_cell(sheet, frame, WEAPON_CELL_WIDTH, WEAPON_CELL_HEIGHT)
+        draw_width = round(WEAPON_CELL_WIDTH * scale)
+        draw_height = round(WEAPON_CELL_HEIGHT * scale)
+        crosshair_row = WEAPON_CELL_HEIGHT - center_y / scale
         # Extend the sight line to the crosshair height before placing the sprite.
         sight_x = front_x + (crosshair_row - front_y) * (rear_x - front_x) / (rear_y - front_y)
         swing = sin(self._walk_phase)
-        bob_x = PISTOL_BOB_HORIZONTAL * self._walk_amount * swing
-        bob_y = -PISTOL_BOB_VERTICAL * self._walk_amount * swing ** 2
-        draw_x = round(center_x + draw_width / 2 - sight_x * PISTOL_SCALE + bob_x)
+        bob_x = WEAPON_BOB_HORIZONTAL * self._walk_amount * swing
+        bob_y = -WEAPON_BOB_VERTICAL * self._walk_amount * swing ** 2
+        draw_x = round(center_x + draw_width / 2 - sight_x * scale + bob_x)
         draw_y = round(draw_height / 2 + bob_y)
-        self.pistol_sheet.clip_draw(left, bottom, PISTOL_CELL_WIDTH, PISTOL_CELL_HEIGHT,
-                                    draw_x, draw_y, draw_width, draw_height)
+        sheet.clip_draw(left, bottom, WEAPON_CELL_WIDTH, WEAPON_CELL_HEIGHT,
+                        draw_x, draw_y, draw_width, draw_height)
 
         sight_color = SHOT if frame == 1 else SIGHT
         pico.draw_line(center_x - 9, center_y, center_x - 3, center_y, *sight_color)

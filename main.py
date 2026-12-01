@@ -5,7 +5,7 @@ from time import perf_counter
 
 import pico2d as pico
 
-from combat import EnemyCombat, Pistol
+from combat import EnemyCombat, Loadout
 from raycast import cast_wall
 from render import HEIGHT, WIDTH, AmmoHud, FirstPersonRenderer, TopDownRenderer
 from world import World
@@ -39,7 +39,7 @@ class Game:
 
     def _reset_run(self) -> None:
         self.world = World()
-        self.pistol = Pistol()
+        self.loadout = Loadout()
         self.enemy_combat = EnemyCombat()
         self.held.clear()
         self.first_person = False
@@ -70,14 +70,21 @@ class Game:
         previous_x, previous_y = player.x, player.y
         self.update_player(dt)
         self.world.update(dt)
-        self.pistol.add_ammo(self.world.collect_ammo())
+        self.loadout.pistol.add_ammo(self.world.collect_ammo())
+        if self.world.collect_rifle():
+            self.loadout.pick_up_rifle()
+        if pico.SDLK_1 in pressed:
+            self.loadout.select(1)
+        elif pico.SDLK_2 in pressed:
+            self.loadout.select(2)
         if pico.SDLK_f in pressed:
             hit = cast_wall(self.world, player.x, player.y,
                             cos(player.angle), sin(player.angle), 1.35)
             if hit is not None:
                 self.world.open_door(hit.tile_x, hit.tile_y)
-        self.pistol.update(self.world, pico.SDLK_SPACE in pressed, dt,
-                           reload_pressed=pico.SDLK_r in pressed)
+        self.loadout.update(self.world, dt, fire_pressed=pico.SDLK_SPACE in pressed,
+                            fire_held=pico.SDLK_SPACE in self.held,
+                            reload_pressed=pico.SDLK_r in pressed)
         self.enemy_combat.update(self.world, dt)
         return player.x - previous_x, player.y - previous_y
 
@@ -115,14 +122,14 @@ class Game:
                     pico.update_canvas()
                     continue
 
-                frame = self.pistol.sprite_frame
+                weapon = self.loadout.active
                 if self.first_person:
-                    first_person_renderer.draw(self.world, frame)
+                    first_person_renderer.draw(self.world, weapon)
                 else:
-                    top_down_renderer.draw(self.world, frame)
+                    top_down_renderer.draw(self.world, weapon)
                 ammo_hud.draw_damage_flash(player)
                 ammo_hud.draw_health(player)
-                ammo_hud.draw(self.pistol)
+                ammo_hud.draw(self.loadout)
                 ammo_hud.draw_interactions(self.world)
                 pico.update_canvas()
         finally:

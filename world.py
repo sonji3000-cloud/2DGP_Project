@@ -5,7 +5,7 @@ from math import ceil, floor, hypot, pi
 
 
 # The map is written from top to bottom. World y increases upwards.
-# E marks a basic soldier, G a guard dog, and V a veteran soldier.
+# E marks a basic soldier, G a guard dog, V a veteran, and S the rifle pickup.
 TEST_MAP = tuple(reversed((
     "#####################",
     "#.........#.........#",
@@ -17,7 +17,7 @@ TEST_MAP = tuple(reversed((
     "#...#.....#....#..E.#",
     "#.K....E..#..E.#....#",
     "#.........#......V..#",
-    "#.....E...D.G.E.....#",
+    "#.....E...DSG.E.....#",
     "#.........#....#....#",
     "#...#.....#....#.E..#",
     "#.........#.........#",
@@ -70,6 +70,12 @@ class AmmoPickup:
     x: float
     y: float
     amount: int = 8
+
+
+@dataclass
+class RiflePickup:
+    x: float
+    y: float
 
 
 @dataclass
@@ -215,12 +221,14 @@ class World:
     enemy_bullets: list[Bullet] = field(default_factory=list)
     doors: dict[tuple[int, int], Door] = field(init=False)
     keys: list[KeyPickup] = field(init=False)
+    rifle_pickups: list[RiflePickup] = field(init=False)
     message: str = ""
     message_time: float = 0.0
 
     def __post_init__(self) -> None:
         self.doors = {}
         self.keys = []
+        self.rifle_pickups = []
         for y, row in enumerate(self.tiles):
             for x, tile in enumerate(row):
                 if tile == "D":
@@ -233,6 +241,8 @@ class World:
                     self.enemies.append(GuardDog(x + 0.5, y + 0.5))
                 elif tile == "V":
                     self.enemies.append(VeteranSoldier(x + 0.5, y + 0.5))
+                elif tile == "S":
+                    self.rifle_pickups.append(RiflePickup(x + 0.5, y + 0.5))
 
     @property
     def width(self) -> int:
@@ -278,6 +288,14 @@ class World:
         if amount:
             self._show_message(f"PISTOL AMMO +{amount}")
         return amount
+
+    def collect_rifle(self) -> bool:
+        for index, pickup in enumerate(self.rifle_pickups):
+            if hypot(pickup.x - self.player.x, pickup.y - self.player.y) <= 0.4:
+                self.rifle_pickups.pop(index)
+                self._show_message("STG 44 PICKED UP    [2] EQUIP")
+                return True
+        return False
 
     def open_door(self, x: int, y: int) -> None:
         door = self.doors.get((x, y))

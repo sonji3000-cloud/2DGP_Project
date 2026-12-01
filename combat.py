@@ -26,13 +26,8 @@ def _move_bullet(bullet: Bullet, distance: float) -> None:
     bullet.range_left -= distance
 
 
-class Pistol:
-    DAMAGE = 20
-    MAGAZINE_SIZE = 8
-    STARTING_RESERVE = 24
-    FIRE_INTERVAL = 0.23
-    FIRE_FRAME_ENDS = (0.040, 0.090, 0.135, 0.180)
-    RELOAD_FRAME_ENDS = (0.090, 0.190, 0.300, 0.440, 0.570, 0.620, 0.670, 0.760, 0.880)
+class Weapon:
+    AUTOMATIC = False
     BULLET_SPEED = 16.0
     BULLET_RANGE = 18.0
 
@@ -50,9 +45,16 @@ class Pistol:
     def add_ammo(self, amount: int) -> None:
         self.reserve += amount
 
+    def stow(self) -> None:
+        self._reload_elapsed = None
+        self._time_since_shot = inf
+
+    def advance_cooldown(self, dt: float) -> None:
+        self.cooldown = max(0.0, self.cooldown - dt)
+
     @property
     def sprite_frame(self) -> int:
-        # Both pistol sheets use the same slots: idle 0, fire 1–4, reload 5–13.
+        # Both views use idle 0, fire 1–4, and reload 5–13 for each weapon.
         if self._reload_elapsed is not None:
             for frame, end in enumerate(self.RELOAD_FRAME_ENDS, start=5):
                 if self._reload_elapsed < end:
@@ -64,7 +66,7 @@ class Pistol:
         return 0
 
     def update(self, world: World, fire_pressed: bool, dt: float, *, reload_pressed: bool = False) -> None:
-        self.cooldown = max(0.0, self.cooldown - dt)
+        self.advance_cooldown(dt)
         self._time_since_shot += dt
         world.bullets[:] = [
             bullet for bullet in world.bullets if self._advance(world, bullet, dt)
@@ -91,7 +93,7 @@ class Pistol:
 
     @classmethod
     def _make_bullet(cls, player: Player) -> Bullet:
-        return Bullet(player.x, player.y, cos(player.angle), sin(player.angle), cls.BULLET_RANGE)
+        return Bullet(player.x, player.y, cos(player.angle), sin(player.angle), cls.BULLET_RANGE, cls.DAMAGE)
 
     @classmethod
     def aim_point(cls, world: World) -> tuple[float, float]:
@@ -106,7 +108,8 @@ class Pistol:
         if impact is not None:
             _, enemy = impact
             if enemy is not None:
-                world.damage_enemy(enemy, self.DAMAGE)
+                damage = Pistol.DAMAGE if bullet.damage is None else bullet.damage
+                world.damage_enemy(enemy, damage)
             return False
 
         _move_bullet(bullet, distance)
@@ -128,6 +131,52 @@ class Pistol:
         if first_enemy is None and wall is None:
             return None
         return first_distance, first_enemy
+
+
+class Pistol(Weapon):
+    NAME = "LUGER P08"
+    DAMAGE = 20
+    MAGAZINE_SIZE = 8
+    STARTING_RESERVE = 24
+    FIRE_INTERVAL = 0.23
+    FIRE_FRAME_ENDS = (0.040, 0.090, 0.135, 0.180)
+    RELOAD_FRAME_ENDS = (0.090, 0.190, 0.300, 0.440, 0.570, 0.620, 0.670, 0.760, 0.880)
+
+
+class StG44(Weapon):
+    NAME = "STG 44"
+    AUTOMATIC = True
+    DAMAGE = 25
+    MAGAZINE_SIZE = 30
+    STARTING_RESERVE = 60
+    FIRE_INTERVAL = 0.14
+    FIRE_FRAME_ENDS = (0.030, 0.060, 0.095, 0.130)
+    RELOAD_FRAME_ENDS = (0.12, 0.25, 0.39, 0.54, 0.72, 0.89, 1.02, 1.15, 1.28)
+
+
+class Loadout:
+    def __init__(self) -> None:
+        self.pistol = Pistol()
+        self.rifle: StG44 | None = None
+        self.active: Weapon = self.pistol
+
+    def pick_up_rifle(self) -> None:
+        if self.rifle is None:
+            self.rifle = StG44()
+
+    def select(self, slot: int) -> None:
+        weapon = {1: self.pistol, 2: self.rifle}.get(slot)
+        if weapon is not None and weapon is not self.active:
+            self.active.stow()
+            self.active = weapon
+
+    def update(self, world: World, dt: float, *, fire_pressed: bool,
+               fire_held: bool, reload_pressed: bool) -> None:
+        for weapon in (self.pistol, self.rifle):
+            if weapon is not None and weapon is not self.active:
+                weapon.advance_cooldown(dt)
+        fire = fire_pressed or (self.active.AUTOMATIC and fire_held)
+        self.active.update(world, fire, dt, reload_pressed=reload_pressed)
 
 
 class EnemyCombat:
