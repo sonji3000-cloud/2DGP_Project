@@ -1,7 +1,7 @@
 """Update pursuit, ranged and melee attacks, and projectile impacts."""
 
 from collections.abc import Iterator
-from math import atan2, cos, hypot, inf, sin, sqrt
+from math import atan2, cos, hypot, inf, radians, sin, sqrt
 
 from raycast import cast_wall
 from world import ENEMY_RADIUS, PLAYER_RADIUS, Bullet, Enemy, GuardDog, Player, VeteranSoldier, World
@@ -72,10 +72,20 @@ class Weapon:
             bullet for bullet in world.bullets if self._advance(world, bullet, dt)
         ]
 
+        if self._update_reload(dt, reload_pressed, fire_pressed):
+            return
+
+        if fire_pressed and self.cooldown == 0.0 and self.rounds > 0:
+            world.bullets.extend(self._shot_projectiles(world.player))
+            self.rounds -= 1
+            self.cooldown = self.FIRE_INTERVAL
+            self._time_since_shot = 0.0
+
+    def _update_reload(self, dt: float, reload_pressed: bool, fire_pressed: bool) -> bool:
         if self._reload_elapsed is not None:
             self._reload_elapsed += dt
             if self._reload_elapsed < self.RELOAD_FRAME_ENDS[-1]:
-                return
+                return True
             transferred = min(self.MAGAZINE_SIZE - self.rounds, self.reserve)
             self.rounds += transferred
             self.reserve -= transferred
@@ -83,23 +93,23 @@ class Weapon:
 
         if reload_pressed and self.rounds < self.MAGAZINE_SIZE and self.reserve > 0:
             self._reload_elapsed = 0.0
-            return
+            return True
+        return False
 
-        if fire_pressed and self.cooldown == 0.0 and self.rounds > 0:
-            world.bullets.append(self._make_bullet(world.player))
-            self.rounds -= 1
-            self.cooldown = self.FIRE_INTERVAL
-            self._time_since_shot = 0.0
+    def _shot_projectiles(self, player: Player) -> Iterator[Bullet]:
+        yield self._make_bullet(player)
 
     @classmethod
-    def _make_bullet(cls, player: Player) -> Bullet:
-        return Bullet(player.x, player.y, cos(player.angle), sin(player.angle), cls.BULLET_RANGE, cls.DAMAGE)
+    def _make_bullet(cls, player: Player, offset: float = 0.0) -> Bullet:
+        angle = player.angle + offset
+        return Bullet(player.x, player.y, cos(angle), sin(angle), cls.BULLET_RANGE, cls.DAMAGE)
 
     @classmethod
-    def aim_point(cls, world: World) -> tuple[float, float]:
-        ray = cls._make_bullet(world.player)
-        impact = cls._first_impact(world, ray, ray.range_left)
-        distance = impact[0] if impact is not None else ray.range_left
+    def aim_point(cls, world: World, offset: float = 0.0, *, limit: float = inf) -> tuple[float, float]:
+        ray = cls._make_bullet(world.player, offset)
+        reach = min(ray.range_left, limit)
+        impact = cls._first_impact(world, ray, reach)
+        distance = impact[0] if impact is not None else reach
         return ray.x + ray.dx * distance, ray.y + ray.dy * distance
 
     def _advance(self, world: World, bullet: Bullet, dt: float) -> bool:
@@ -154,25 +164,93 @@ class StG44(Weapon):
     RELOAD_FRAME_ENDS = (0.12, 0.25, 0.39, 0.54, 0.72, 0.89, 1.02, 1.15, 1.28)
 
 
+class Shotgun(Weapon):
+    NAME = "SHOTGUN"
+    DAMAGE = 12
+    MAGAZINE_SIZE = 6
+    STARTING_RESERVE = 12
+    FIRE_INTERVAL = 0.75
+    BULLET_RANGE = 7.0
+    SPREAD = tuple(map(radians, (-15, -10, -5, 0, 5, 10, 15)))
+    FIRE_FRAME_ENDS = (0.05, 0.17, 0.36, 0.55)
+    PREPARE_TIME = 0.16
+    SHELL_TIME = 0.36
+    CLOSE_TIME = 0.16
+    RELOAD_FRAME_ENDS = (0.05, 0.105, PREPARE_TIME, 0.25, 0.34, 0.43, PREPARE_TIME + SHELL_TIME)
+
+    def __init__(self) -> None:
+        super().__init__()
+        self._closing_reload = False
+
+    def stow(self) -> None:
+        super().stow()
+        self._closing_reload = False
+
+    @property
+    def sprite_frame(self) -> int:
+        if self._closing_reload and self._reload_elapsed is not None:
+            return 12 if self._reload_elapsed < self.CLOSE_TIME / 2 else 13
+        return super().sprite_frame
+
+    def _shot_projectiles(self, player: Player) -> Iterator[Bullet]:
+        for offset in self.SPREAD:
+            yield self._make_bullet(player, offset)
+
+    def _update_reload(self, dt: float, reload_pressed: bool, fire_pressed: bool) -> bool:
+        elapsed = self._reload_elapsed
+        if elapsed is None:
+            if (reload_pressed and self.rounds < self.MAGAZINE_SIZE and self.reserve > 0
+                    and self._time_since_shot >= self.FIRE_FRAME_ENDS[-1]):
+                self._reload_elapsed = 0.0
+                return True
+            return False
+        if fire_pressed and self.rounds > 0 and self.cooldown == 0.0:
+            self.stow()
+            return False
+
+        elapsed += dt
+        insert_end = self.PREPARE_TIME + self.SHELL_TIME
+        while not self._closing_reload and elapsed + 1e-9 >= insert_end:
+            self.rounds += 1
+            self.reserve -= 1
+            if self.rounds == self.MAGAZINE_SIZE or self.reserve == 0:
+                self._closing_reload = True
+                elapsed -= insert_end
+            else:
+                elapsed -= self.SHELL_TIME
+
+        if self._closing_reload and elapsed + 1e-9 >= self.CLOSE_TIME:
+            self._reload_elapsed = None
+            self._closing_reload = False
+            return False
+        self._reload_elapsed = max(0.0, elapsed)
+        return True
+
+
 class Loadout:
     def __init__(self) -> None:
         self.pistol = Pistol()
         self.rifle: StG44 | None = None
+        self.shotgun: Shotgun | None = None
         self.active: Weapon = self.pistol
 
     def pick_up_rifle(self) -> None:
         if self.rifle is None:
             self.rifle = StG44()
 
+    def pick_up_shotgun(self) -> None:
+        if self.shotgun is None:
+            self.shotgun = Shotgun()
+
     def select(self, slot: int) -> None:
-        weapon = {1: self.pistol, 2: self.rifle}.get(slot)
+        weapon = {1: self.pistol, 2: self.rifle, 3: self.shotgun}.get(slot)
         if weapon is not None and weapon is not self.active:
             self.active.stow()
             self.active = weapon
 
     def update(self, world: World, dt: float, *, fire_pressed: bool,
                fire_held: bool, reload_pressed: bool) -> None:
-        for weapon in (self.pistol, self.rifle):
+        for weapon in (self.pistol, self.rifle, self.shotgun):
             if weapon is not None and weapon is not self.active:
                 weapon.advance_cooldown(dt)
         fire = fire_pressed or (self.active.AUTOMATIC and fire_held)

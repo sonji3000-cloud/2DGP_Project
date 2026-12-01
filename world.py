@@ -5,7 +5,7 @@ from math import ceil, floor, hypot, pi
 
 
 # The map is written from top to bottom. World y increases upwards.
-# E marks a basic soldier, G a guard dog, V a veteran, and S the rifle pickup.
+# E/G/V mark enemies, S/H mark weapon pickups, and A marks shotgun shells.
 TEST_MAP = tuple(reversed((
     "#####################",
     "#.........#.........#",
@@ -16,7 +16,7 @@ TEST_MAP = tuple(reversed((
     "#...#.###.#....#....#",
     "#...#.....#....#..E.#",
     "#.K....E..#..E.#....#",
-    "#.........#......V..#",
+    "#.........#..H...VA.#",
     "#.....E...DSG.E.....#",
     "#.........#....#....#",
     "#...#.....#....#.E..#",
@@ -76,6 +76,19 @@ class AmmoPickup:
 class RiflePickup:
     x: float
     y: float
+
+
+@dataclass
+class ShotgunPickup:
+    x: float
+    y: float
+
+
+@dataclass
+class ShellPickup:
+    x: float
+    y: float
+    amount: int = 6
 
 
 @dataclass
@@ -222,6 +235,8 @@ class World:
     doors: dict[tuple[int, int], Door] = field(init=False)
     keys: list[KeyPickup] = field(init=False)
     rifle_pickups: list[RiflePickup] = field(init=False)
+    shotgun_pickups: list[ShotgunPickup] = field(init=False)
+    shell_pickups: list[ShellPickup] = field(init=False)
     message: str = ""
     message_time: float = 0.0
 
@@ -229,6 +244,8 @@ class World:
         self.doors = {}
         self.keys = []
         self.rifle_pickups = []
+        self.shotgun_pickups = []
+        self.shell_pickups = []
         for y, row in enumerate(self.tiles):
             for x, tile in enumerate(row):
                 if tile == "D":
@@ -243,6 +260,10 @@ class World:
                     self.enemies.append(VeteranSoldier(x + 0.5, y + 0.5))
                 elif tile == "S":
                     self.rifle_pickups.append(RiflePickup(x + 0.5, y + 0.5))
+                elif tile == "H":
+                    self.shotgun_pickups.append(ShotgunPickup(x + 0.5, y + 0.5))
+                elif tile == "A":
+                    self.shell_pickups.append(ShellPickup(x + 0.5, y + 0.5))
 
     @property
     def width(self) -> int:
@@ -296,6 +317,27 @@ class World:
                 self._show_message("STG 44 PICKED UP    [2] EQUIP")
                 return True
         return False
+
+    def collect_shotgun(self) -> bool:
+        for index, pickup in enumerate(self.shotgun_pickups):
+            if hypot(pickup.x - self.player.x, pickup.y - self.player.y) <= 0.4:
+                self.shotgun_pickups.pop(index)
+                self._show_message("SHOTGUN PICKED UP    [3] EQUIP")
+                return True
+        return False
+
+    def collect_shells(self) -> int:
+        amount = 0
+        remaining = []
+        for pickup in self.shell_pickups:
+            if hypot(pickup.x - self.player.x, pickup.y - self.player.y) <= 0.4:
+                amount += pickup.amount
+            else:
+                remaining.append(pickup)
+        self.shell_pickups[:] = remaining
+        if amount:
+            self._show_message(f"SHOTGUN SHELLS +{amount}")
+        return amount
 
     def open_door(self, x: int, y: int) -> None:
         door = self.doors.get((x, y))

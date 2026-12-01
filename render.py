@@ -9,9 +9,9 @@ import sdl2
 from pico2d import pico2d as pico_canvas
 from sdl2.sdlttf import TTF_SizeUTF8
 
-from combat import Loadout, StG44, Weapon
+from combat import Loadout, Shotgun, StG44, Weapon
 from floor_render import FloorRenderer
-from world import AmmoPickup, Bullet, Enemy, GuardDog, Player, RiflePickup, VeteranSoldier, World
+from world import AmmoPickup, Bullet, Enemy, GuardDog, Player, RiflePickup, ShellPickup, ShotgunPickup, VeteranSoldier, World
 from raycast import cast_wall
 
 
@@ -61,6 +61,11 @@ HEALTH_DANGER = (255, 100, 91)
 HEALTH_TRACK = (63, 51, 47)
 HIT_BORDER_COLOR = (225, 34, 28)
 HIT_BORDER_WIDTH = 24
+RIFLE_PICKUP_MARKS = ((3, 13, 6, 5), (9, 12, 13, 4), (22, 13, 7, 2),
+                     (12, 16, 3, 3), (17, 16, 4, 4), (18, 20, 4, 2))
+SHOTGUN_PICKUP_MARKS = ((3, 15, 7, 5), (9, 13, 13, 4), (22, 13, 7, 2), (14, 17, 3, 3))
+SHELL_PICKUP_MARKS = ((6, 11, 4, 10), (14, 11, 4, 10), (22, 11, 4, 10))
+SHELL_COLOR = (240, 105, 84)
 
 
 def create_key_sprite() -> pico.Image:
@@ -115,7 +120,8 @@ def create_ammo_sprite() -> pico.Image:
     return image
 
 
-def create_rifle_pickup_sprite() -> pico.Image:
+def create_pickup_badge(marks: tuple[tuple[int, int, int, int], ...],
+                        color: tuple[int, int, int] = KEY_COLOR) -> pico.Image:
     renderer = pico_canvas.renderer
     texture = sdl2.SDL_CreateTexture(renderer, sdl2.SDL_PIXELFORMAT_RGBA32,
                                      sdl2.SDL_TEXTUREACCESS_TARGET, 32, 32)
@@ -130,9 +136,8 @@ def create_rifle_pickup_sprite() -> pico.Image:
         sdl2.SDL_RenderClear(renderer)
         sdl2.SDL_SetRenderDrawColor(renderer, 57, 44, 26, 255)
         sdl2.SDL_RenderFillRect(renderer, sdl2.SDL_Rect(1, 8, 30, 16))
-        sdl2.SDL_SetRenderDrawColor(renderer, *KEY_COLOR, 255)
-        for x, y, w, h in ((3, 13, 6, 5), (9, 12, 13, 4), (22, 13, 7, 2),
-                           (12, 16, 3, 3), (17, 16, 4, 4), (18, 20, 4, 2)):
+        sdl2.SDL_SetRenderDrawColor(renderer, *color, 255)
+        for x, y, w, h in marks:
             sdl2.SDL_RenderFillRect(renderer, sdl2.SDL_Rect(x, y, w, h))
     finally:
         sdl2.SDL_SetRenderTarget(renderer, previous)
@@ -158,7 +163,8 @@ class AmmoHud:
 
     def draw(self, loadout: Loadout) -> None:
         weapon = loadout.active
-        fill_rect(12, 12, 418, 68 if loadout.rifle else 46, BACKGROUND)
+        has_extra_weapon = loadout.rifle is not None or loadout.shotgun is not None
+        fill_rect(12, 12, 430, 68 if has_extra_weapon else 46, BACKGROUND)
         label = f"{weapon.NAME}  {weapon.rounds:02d} / {weapon.reserve:02d}"
         color = SIGHT
         if weapon.reloading:
@@ -170,8 +176,13 @@ class AmmoHud:
             label += "  NO AMMO"
             color = SHOT
         self._font.draw(24, 29, label, color)
-        if loadout.rifle:
-            self._font.draw(24, 53, "[1] LUGER P08   [2] STG 44", SIGHT)
+        if has_extra_weapon:
+            controls = ["[1] P08"]
+            if loadout.rifle:
+                controls.append("[2] STG 44")
+            if loadout.shotgun:
+                controls.append("[3] SHOTGUN")
+            self._font.draw(24, 53, "  ".join(controls), SIGHT)
 
     def draw_health(self, player: Player) -> None:
         left, right = WIDTH - 268, WIDTH - 12
@@ -240,12 +251,15 @@ class TopDownRenderer:
         self._upper_sheet = pico.load_image(str(ASSET_DIR / "luger_p08_top_down_upper.png"))
         self._walk_sheet = pico.load_image(str(ASSET_DIR / "luger_p08_top_down_walk.png"))
         self._rifle_sheet = pico.load_image(str(ASSET_DIR / "stg44_top_down.png"))
+        self._shotgun_sheet = pico.load_image(str(ASSET_DIR / "shotgun_top_down.png"))
         self._enemy_sheet = pico.load_image(str(ASSET_DIR / f"{ENEMY_SPRITE}_top_down.png"))
         self._dog_sheet = pico.load_image(str(ASSET_DIR / f"{GUARD_DOG_SPRITE}_top_down.png"))
         self._veteran_sheet = pico.load_image(str(ASSET_DIR / f"{VETERAN_SPRITE}_top_down.png"))
         self._key_sprite = create_key_sprite()
         self._ammo_sprite = create_ammo_sprite()
-        self._rifle_pickup_sprite = create_rifle_pickup_sprite()
+        self._rifle_pickup_sprite = create_pickup_badge(RIFLE_PICKUP_MARKS)
+        self._shotgun_pickup_sprite = create_pickup_badge(SHOTGUN_PICKUP_MARKS, SHELL_COLOR)
+        self._shell_pickup_sprite = create_pickup_badge(SHELL_PICKUP_MARKS, SHELL_COLOR)
         self._map_tiles: tuple[str, ...] | None = None
         self._map_texture: pico.Image | None = None
         self.reset_walk()
@@ -310,14 +324,23 @@ class TopDownRenderer:
             x, y = project(pickup.x, pickup.y)
             self._ammo_sprite.rotate_draw(rotation, x, y, scale * 0.5, scale * 0.5)
 
-        for pickup in world.rifle_pickups:
-            x, y = project(pickup.x, pickup.y)
-            self._rifle_pickup_sprite.draw(x, y, scale * 0.7, scale * 0.7)
+        for pickups, sprite, size in (
+            (world.rifle_pickups, self._rifle_pickup_sprite, 0.7),
+            (world.shotgun_pickups, self._shotgun_pickup_sprite, 0.7),
+            (world.shell_pickups, self._shell_pickup_sprite, 0.5),
+        ):
+            for pickup in pickups:
+                x, y = project(pickup.x, pickup.y)
+                sprite.draw(x, y, scale * size, scale * size)
 
         laser_x, laser_y = project(*weapon.aim_point(world))
         laser_x, laser_y = round(laser_x), round(laser_y)
         pico.draw_line(center_x, center_y, laser_x, laser_y, *TOP_DOWN_LASER)
         fill_rect(laser_x - 1, laser_y - 1, laser_x + 1, laser_y + 1, TOP_DOWN_LASER_DOT)
+        if isinstance(weapon, Shotgun):
+            for offset in (weapon.SPREAD[0], weapon.SPREAD[-1]):
+                edge_x, edge_y = project(*weapon.aim_point(world, offset, limit=2.0))
+                pico.draw_line(center_x, center_y, round(edge_x), round(edge_y), *TOP_DOWN_LASER)
 
         for bullet in world.bullets:
             x, y = project(bullet.x, bullet.y)
@@ -327,7 +350,9 @@ class TopDownRenderer:
             x, y = project(bullet.x, bullet.y)
             fill_rect(x - 2, y - 2, x + 2, y + 2, ENEMY_SHOT)
 
-        if isinstance(weapon, StG44):
+        if isinstance(weapon, Shotgun):
+            player_sheet = self._shotgun_sheet
+        elif isinstance(weapon, StG44):
             player_sheet = self._rifle_sheet
         elif self._walking:
             walk_frame = int(TOP_DOWN_WALK_FRAMES * self._walk_distance / TOP_DOWN_WALK_CYCLE_DISTANCE)
@@ -379,7 +404,7 @@ class FirstPersonRenderer:
         self._veteran_sheet = pico.load_image(str(ASSET_DIR / f"{VETERAN_SPRITE}_first_person.png"))
         self._key_sprite = create_key_sprite()
         self._ammo_sprite = create_ammo_sprite()
-        self._rifle_pickup_sprite = create_rifle_pickup_sprite()
+        self._rifle_pickup_sprite = create_pickup_badge(RIFLE_PICKUP_MARKS)
         self.reset_walk()
 
     def reset_walk(self) -> None:

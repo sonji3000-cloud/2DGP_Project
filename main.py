@@ -73,10 +73,17 @@ class Game:
         self.loadout.pistol.add_ammo(self.world.collect_ammo())
         if self.world.collect_rifle():
             self.loadout.pick_up_rifle()
+        if self.world.collect_shotgun():
+            self.loadout.pick_up_shotgun()
+        shotgun = self.loadout.shotgun
+        if shotgun is not None:
+            shotgun.add_ammo(self.world.collect_shells())
         if pico.SDLK_1 in pressed:
             self.loadout.select(1)
         elif pico.SDLK_2 in pressed:
             self.loadout.select(2)
+        elif pico.SDLK_3 in pressed:
+            self.loadout.select(3)
         if pico.SDLK_f in pressed:
             hit = cast_wall(self.world, player.x, player.y,
                             cos(player.angle), sin(player.angle), 1.35)
