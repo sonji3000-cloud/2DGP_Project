@@ -39,11 +39,14 @@ WEAPON_CELL_WIDTH = 160
 WEAPON_CELL_HEIGHT = 128
 PISTOL_SCALE = 2
 RIFLE_SCALE = 2.5
+SHOTGUN_SCALE = 2.5
 # Front and rear sight positions in the idle cell, measured from its top left.
 PISTOL_FRONT_SIGHT = (52, 45)
 PISTOL_REAR_SIGHT = (68, 64)
 RIFLE_FRONT_SIGHT = (38, 38)
 RIFLE_REAR_SIGHT = (74, 56)
+SHOTGUN_FRONT_SIGHT = (31, 40)
+SHOTGUN_REAR_SIGHT = (74, 62)
 WEAPON_BOB_CYCLE_DISTANCE = 2.4  # World units per sway cycle.
 WEAPON_BOB_HORIZONTAL = 3  # Pixels.
 WEAPON_BOB_VERTICAL = 4  # Pixels.
@@ -399,12 +402,15 @@ class FirstPersonRenderer:
         self._floor = FloorRenderer(FLOOR_TEXTURE_PATH, WIDTH, HEIGHT, CAMERA_PLANE)
         self.pistol_sheet = pico.load_image(str(PISTOL_SHEET_PATH))
         self._rifle_sheet = pico.load_image(str(ASSET_DIR / "stg44_first_person.png"))
+        self._shotgun_sheet = pico.load_image(str(ASSET_DIR / "shotgun_first_person.png"))
         self._enemy_sheet = pico.load_image(str(ASSET_DIR / f"{ENEMY_SPRITE}_first_person.png"))
         self._dog_sheet = pico.load_image(str(ASSET_DIR / f"{GUARD_DOG_SPRITE}_first_person.png"))
         self._veteran_sheet = pico.load_image(str(ASSET_DIR / f"{VETERAN_SPRITE}_first_person.png"))
         self._key_sprite = create_key_sprite()
         self._ammo_sprite = create_ammo_sprite()
         self._rifle_pickup_sprite = create_pickup_badge(RIFLE_PICKUP_MARKS)
+        self._shotgun_pickup_sprite = create_pickup_badge(SHOTGUN_PICKUP_MARKS, SHELL_COLOR)
+        self._shell_pickup_sprite = create_pickup_badge(SHELL_PICKUP_MARKS, SHELL_COLOR)
         self.reset_walk()
 
     def reset_walk(self) -> None:
@@ -462,7 +468,8 @@ class FirstPersonRenderer:
         player = world.player
         projected = []
         for item in [*world.enemies, *world.keys, *world.ammo_pickups,
-                     *world.rifle_pickups, *world.enemy_bullets]:
+                     *world.rifle_pickups, *world.shotgun_pickups, *world.shell_pickups,
+                     *world.enemy_bullets]:
             dx, dy = item.x - player.x, item.y - player.y
             depth = dx * facing_x + dy * facing_y
             if depth > NEAR:
@@ -490,12 +497,16 @@ class FirstPersonRenderer:
             else:
                 if isinstance(item, RiflePickup):
                     sheet = self._rifle_pickup_sprite
+                elif isinstance(item, ShotgunPickup):
+                    sheet = self._shotgun_pickup_sprite
+                elif isinstance(item, ShellPickup):
+                    sheet = self._shell_pickup_sprite
                 elif isinstance(item, AmmoPickup):
                     sheet = self._ammo_sprite
                 else:
                     sheet = self._key_sprite
                 cell = sheet.w
-                world_size = 0.4 if isinstance(item, RiflePickup) else 0.3
+                world_size = 0.4 if isinstance(item, (RiflePickup, ShotgunPickup)) else 0.3
                 frame = 0
                 color = (255, 255, 255)
             center_y = HEIGHT / 2 + focal_length * (world_size / 2 - 0.5) / depth
@@ -548,7 +559,12 @@ class FirstPersonRenderer:
     def _draw_weapon(self, weapon: Weapon) -> None:
         center_x, center_y = WIDTH // 2, HEIGHT // 2
         frame = weapon.sprite_frame
-        if isinstance(weapon, StG44):
+        if isinstance(weapon, Shotgun):
+            sheet = self._shotgun_sheet
+            scale = SHOTGUN_SCALE
+            front_x, front_y = SHOTGUN_FRONT_SIGHT
+            rear_x, rear_y = SHOTGUN_REAR_SIGHT
+        elif isinstance(weapon, StG44):
             sheet = self._rifle_sheet
             scale = RIFLE_SCALE
             front_x, front_y = RIFLE_FRONT_SIGHT
@@ -577,3 +593,7 @@ class FirstPersonRenderer:
         pico.draw_line(center_x + 3, center_y, center_x + 9, center_y, *sight_color)
         pico.draw_line(center_x, center_y - 9, center_x, center_y - 3, *sight_color)
         pico.draw_line(center_x, center_y + 3, center_x, center_y + 9, *sight_color)
+        if isinstance(weapon, Shotgun):
+            for offset in (-18, 18):
+                x = center_x + offset
+                pico.draw_line(x, center_y - 3, x, center_y + 3, *sight_color)
