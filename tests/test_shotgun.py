@@ -4,7 +4,7 @@ import unittest
 from math import atan2, pi
 
 from combat import Loadout, Shotgun
-from world import Enemy, Player, World
+from world import Enemy, Player, SoundEffect, World
 
 
 class ShotgunTests(unittest.TestCase):
@@ -96,6 +96,30 @@ class ShotgunTests(unittest.TestCase):
         world.player.x = 18.5
         self.assertEqual(world.collect_shells(), 6)
         self.assertEqual(world.collect_shells(), 0)
+
+    def test_shotgun_plays_pump_sound_after_firing_and_skips_when_stowed(self):
+        heard: list[SoundEffect] = []
+        self.world.on_sound = heard.append
+        loadout = Loadout()
+        loadout.pick_up_shotgun()
+        loadout.select(3)
+
+        loadout.update(self.world, 0.01, fire_pressed=True, fire_held=False, reload_pressed=False)
+        self.assertEqual(heard, [SoundEffect.SHOTGUN_FIRE])
+
+        loadout.update(self.world, 0.16, fire_pressed=False, fire_held=False, reload_pressed=False)
+        self.assertEqual(heard, [SoundEffect.SHOTGUN_FIRE])
+
+        loadout.update(self.world, 0.02, fire_pressed=False, fire_held=False, reload_pressed=False)
+        self.assertEqual(heard, [SoundEffect.SHOTGUN_FIRE, SoundEffect.SHOTGUN_PUMP])
+
+        # Stowing immediately after firing cancels the pending pump sound
+        heard.clear()
+        loadout.update(self.world, 0.60, fire_pressed=False, fire_held=False, reload_pressed=False)
+        loadout.update(self.world, 0.01, fire_pressed=True, fire_held=False, reload_pressed=False)
+        loadout.select(1)
+        loadout.update(self.world, 0.30, fire_pressed=False, fire_held=False, reload_pressed=False)
+        self.assertEqual(heard, [SoundEffect.SHOTGUN_FIRE])
 
 
 if __name__ == "__main__":

@@ -44,9 +44,19 @@ class EnemyAttackTests(unittest.TestCase):
         self.assertEqual(self.enemy.sprite_frame, 5)
 
     def test_sight_and_range_are_checked_again_while_aiming(self):
-        self.assertEqual(self.combat.update(self.make_world("#...#....#"), 0.2), 0)
-        self.assertEqual(self.enemy.sprite_frame, 0)
-        world = self.make_world("#...D....#")
+        # Behind a wall with an open detour: cannot aim or fire, walks to flank instead.
+        walled = self.make_world("#...#....#")
+        self.assertEqual(self.combat.update(walled, 0.2), 0)
+        self.assertFalse(self.enemy.aiming)
+        self.assertFalse(walled.enemy_bullets)
+
+        # Completely separated by a closed door: stays idle and does not aim.
+        world = World(
+            tiles=("##########", "#...D....#", "#...#....#", "##########"),
+            player=Player(2.5, 1.5),
+            enemies=[self.enemy],
+        )
+        self.enemy.x, self.enemy.y = 5.5, 1.5
         self.combat.update(world, 0.2)
         self.assertEqual(self.enemy.sprite_frame, 0)
         world.player.keys.add("brass")
@@ -59,10 +69,13 @@ class EnemyAttackTests(unittest.TestCase):
         self.assertEqual(self.enemy.sprite_frame, 0)
         self.assertFalse(world.enemy_bullets)
 
+        # Open door but beyond ATTACK_RANGE: chases toward player without aiming yet.
         self.enemy.x = 8.75
         world.open_door(4, 1)
         self.combat.update(world, 0.2)
-        self.assertEqual(self.enemy.sprite_frame, 0)
+        self.assertFalse(self.enemy.aiming)
+        self.assertFalse(world.enemy_bullets)
+        self.assertLess(self.enemy.x, 8.75)
 
     def test_player_bullet_cancels_aim_before_enemy_can_fire(self):
         for health in (100, 20):
@@ -156,11 +169,12 @@ class EnemyAttackTests(unittest.TestCase):
         self.assertAlmostEqual(enemy.x, world.player.x + 3)
         self.assertEqual(len(world.enemy_bullets), 1)
 
-    def test_chase_requires_clear_sight_and_stops_when_player_hides(self):
+    def test_chase_waits_for_door_then_tracks_player_around_cover(self):
         world = World(
             tiles=("##########", "#...D....#", "#..#.....#", "##########"),
             player=Player(1.5, 1.5), enemies=[self.enemy],
         )
+        # Closed door seals off the player's room -> enemy stays idle.
         self.combat.update(world, 0.05)
         self.assertEqual(self.enemy.x, 5.5)
         self.assertEqual(self.enemy.sprite_frame, 0)
@@ -169,11 +183,36 @@ class EnemyAttackTests(unittest.TestCase):
         world.open_door(4, 1)
         self.combat.update(world, 0.05)
         self.assertLess(self.enemy.x, 5.5)
-        position = (self.enemy.x, self.enemy.y)
+
+        # Player steps behind wall at (3, 2); enemy tracks their position around the corner
+        # until regaining direct line of sight and engaging.
         world.player.y = 2.5
-        self.combat.update(world, 0.05)
-        self.assertEqual((self.enemy.x, self.enemy.y), position)
-        self.assertEqual(self.enemy.sprite_frame, 0)
+        for _ in range(80):
+            self.combat.update(world, 0.05)
+        self.assertLess(self.enemy.x, 4.5)
+        self.assertIsNotNone(self.combat._sight_to_player(world, self.enemy))
+        self.assertLess(world.player.health, 100)
+
+    def test_all_enemy_types_navigate_around_corridor_corner_to_player(self):
+        from world import GuardDog, HitlerBoss, VeteranSoldier
+
+        corridor = tuple(reversed((
+            "#########",
+            "#.......#",
+            "######..#",
+            "#.......#",
+            "#########",
+        )))
+        for enemy_cls in (Enemy, GuardDog, VeteranSoldier, HitlerBoss):
+            with self.subTest(enemy=enemy_cls.__name__):
+                enemy = enemy_cls(1.5, 1.5)
+                world = World(tiles=corridor, player=Player(1.5, 3.5), enemies=[enemy])
+                combat = EnemyCombat()
+                for _ in range(260):
+                    world.update(0.05)
+                    combat.update(world, 0.05)
+                # Enemy rounded the right-side bend at x=6..7 and climbed into the upper corridor (y >= 2.8)
+                self.assertGreater(enemy.y, 2.5)
 
     def test_enemy_motion_respects_door_collision_radius(self):
         world = self.make_world("#...D....#")

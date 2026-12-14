@@ -2,8 +2,8 @@
 
 import unittest
 
-from combat import EnemyCombat, Pistol
-from world import AmmoPickup, Bullet, Enemy, GuardDog, Player, VeteranSoldier, World
+from combat import EnemyCombat, Pistol, StG44
+from world import Bullet, Enemy, GuardDog, Player, RifleAmmoPickup, VeteranSoldier, World
 
 
 class VeteranSoldierTests(unittest.TestCase):
@@ -25,12 +25,18 @@ class VeteranSoldierTests(unittest.TestCase):
         self.assertEqual((veteran.x, veteran.y, veteran.health), (17.5, 5.5, 140))
         self.assertEqual(sum(type(enemy) is Enemy for enemy in world.enemies), 10)
         self.assertEqual(sum(isinstance(enemy, GuardDog) for enemy in world.enemies), 1)
+        # Behind closed brass door: stays idle
+        self.combat.update(world, 0.05)
+        self.assertEqual(veteran.sprite_frame, 0)
+        self.assertEqual(veteran.x, 17.5)
+
+        # Once brass door opens: tracks player's position and begins moving toward them
         world.player.keys.add("brass")
         world.open_door(10, 4)
         world.player.x = 10.5
         self.combat.update(world, 0.05)
-        self.assertEqual(veteran.sprite_frame, 0)
-        self.assertEqual(veteran.x, 17.5)
+        self.assertFalse(veteran.aiming)
+        self.assertLess(veteran.x, 17.5)
 
     def test_three_timed_shots_then_cooldown_from_last_shot(self):
         self.step(0.05)
@@ -94,7 +100,7 @@ class VeteranSoldierTests(unittest.TestCase):
                 self.assertEqual(self.world.player.health, 93)
                 self.assertFalse(self.world.enemy_bullets)
 
-    def test_seventh_pistol_hit_kills_and_drops_ammo_once(self):
+    def test_seventh_pistol_hit_kills_and_drops_stg44_ammo_once(self):
         pistol = Pistol()
         for hit in range(1, 8):
             self.world.bullets.append(Bullet(4.0, 1.5, 1, 0, 6))
@@ -102,10 +108,18 @@ class VeteranSoldierTests(unittest.TestCase):
             self.assertEqual(self.veteran.health, 140 - hit * 20)
             if hit < 7:
                 self.assertEqual(self.veteran.sprite_frame, 8)
-                self.assertFalse(self.world.ammo_pickups)
+                self.assertFalse(self.world.rifle_ammo_pickups)
         self.assertEqual(self.veteran.sprite_frame, 9)
         self.world.damage_enemy(self.veteran, 20)
-        self.assertEqual(self.world.ammo_pickups, [AmmoPickup(5.0, 1.5, 8)])
+        self.assertFalse(self.world.ammo_pickups)
+        self.assertEqual(self.world.rifle_ammo_pickups, [RifleAmmoPickup(5.0, 1.5, 15)])
+
+        # Walking over the dropped StG 44 ammo box refills StG 44 reserve
+        rifle = StG44()
+        self.world.player.x, self.world.player.y = 5.0, 1.5
+        rifle.add_ammo(self.world.collect_rifle_ammo())
+        self.assertEqual(rifle.reserve, StG44.STARTING_RESERVE + 15)
+        self.assertFalse(self.world.rifle_ammo_pickups)
 
 
 if __name__ == "__main__":

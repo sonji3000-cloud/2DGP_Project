@@ -1,10 +1,13 @@
 """Update pursuit, ranged and melee attacks, and projectile impacts."""
 
+from collections import deque
 from collections.abc import Iterator
-from math import atan2, cos, hypot, inf, radians, sin, sqrt
+from math import atan2, cos, floor, hypot, inf, radians, sin, sqrt
 
 from raycast import cast_wall
-from world import ENEMY_RADIUS, PLAYER_RADIUS, Bullet, Enemy, GuardDog, Player, SoundEffect, VeteranSoldier, World
+from world import (
+    ENEMY_RADIUS, PLAYER_RADIUS, Bullet, Enemy, GuardDog, HitlerBoss, Player, SoundEffect, VeteranSoldier, World,
+)
 
 
 def _circle_impact(bullet: Bullet, x: float, y: float, radius: float) -> float | None:
@@ -31,6 +34,7 @@ class Weapon:
     BULLET_SPEED = 16.0
     BULLET_RANGE = 18.0
     FIRE_SOUND: SoundEffect | None = None
+    FIRE_SOUNDS: tuple[tuple[float, SoundEffect], ...] = ()
     RELOAD_SOUNDS: tuple[tuple[float, SoundEffect], ...] = ()
 
     def __init__(self) -> None:
@@ -69,7 +73,11 @@ class Weapon:
 
     def update(self, world: World, fire_pressed: bool, dt: float, *, reload_pressed: bool = False) -> None:
         self.advance_cooldown(dt)
+        previous_shot = self._time_since_shot
         self._time_since_shot += dt
+        for cue_time, effect in self.FIRE_SOUNDS:
+            if previous_shot < cue_time <= self._time_since_shot:
+                world.emit_sound(effect)
         world.bullets[:] = [
             bullet for bullet in world.bullets if self._advance(world, bullet, dt)
         ]
@@ -194,6 +202,7 @@ class Shotgun(Weapon):
     BULLET_RANGE = 7.0
     SPREAD = tuple(map(radians, (-15, -10, -5, 0, 5, 10, 15)))
     FIRE_FRAME_ENDS = (0.05, 0.17, 0.36, 0.55)
+    FIRE_SOUNDS = ((FIRE_FRAME_ENDS[1], SoundEffect.SHOTGUN_PUMP),)
     PREPARE_TIME = 0.16
     SHELL_TIME = 0.36
     CLOSE_TIME = 0.16
@@ -291,24 +300,37 @@ class EnemyCombat:
     PASS_LOOKAHEAD = 1.0
     PASS_CLEARANCE = 2 * ENEMY_RADIUS + 0.05
 
+    def __init__(self) -> None:
+        self._flow_cache_key: tuple | None = None
+        self._flow_distances: dict[tuple[int, int], int] = {}
+
     def update(self, world: World, dt: float) -> int:
         """Advance pursuit and attacks, returning the number of player hits."""
         hits = 0
         damage = 0
         remaining = []
+        dist_field = self._distance_field(world)
         for bullet in world.enemy_bullets:
             inflicted = self._advance(world, bullet, dt, remaining)
             hits += bool(inflicted)
             damage += inflicted
         for enemy in world.enemies:
+            if isinstance(enemy, HitlerBoss):
+                for bullet, flight_time, sound in self._update_boss(world, enemy, dt, dist_field):
+                    if sound is not None:
+                        world.emit_sound(sound)
+                    inflicted = self._advance(world, bullet, flight_time, remaining)
+                    hits += bool(inflicted)
+                    damage += inflicted
+                continue
             if isinstance(enemy, VeteranSoldier):
-                for bullet, flight_time in self._update_veteran(world, enemy, dt):
+                for bullet, flight_time in self._update_veteran(world, enemy, dt, dist_field):
                     world.emit_sound(SoundEffect.VETERAN_FIRE)
                     inflicted = self._advance(world, bullet, flight_time, remaining)
                     hits += bool(inflicted)
                     damage += inflicted
                 continue
-            strike_elapsed = self._update_enemy(world, enemy, dt)
+            strike_elapsed = self._update_enemy(world, enemy, dt, dist_field)
             if strike_elapsed is None:
                 continue
             sight = self._sight_to_player(world, enemy)
@@ -328,15 +350,133 @@ class EnemyCombat:
         world.player.take_damage(damage)
         return hits
 
-    def _update_veteran(self, world: World, enemy: VeteranSoldier,
-                        dt: float) -> Iterator[tuple[Bullet, float]]:
+    def _update_boss(self, world: World, boss: HitlerBoss, dt: float,
+                     dist_field: dict[tuple[int, int], int]) -> Iterator[tuple[Bullet, float, SoundEffect | None]]:
+        previous_walk = boss.walk_distance
+        boss.walk_distance = None
+        if not boss.alive:
+            return
+
+        boss.attack_cooldown = max(0.0, boss.attack_cooldown - dt)
+        sight = self._sight_to_player(world, boss)
+
+        if boss.attack_elapsed is None:
+            boss.burst_shots = 0
+            boss.burst_direction = None
+            boss.spread_fired = False
+            if sight is None:
+                target = self._pursuit_target(world, boss, dist_field)
+                if target is None:
+                    boss.pass_side = 0
+                    return
+                self._step_toward(world, boss, target[0], target[1], boss.CHASE_SPEED * dt, previous_walk)
+                return
+            if not boss.has_spotted_player:
+                boss.has_spotted_player = True
+                world.emit_sound(boss.SPOTTED_SOUND)
+            dx, dy, distance = sight
+            boss.angle = atan2(dy, dx)
+            if distance > boss.ATTACK_RANGE + 1e-6:
+                step = min(distance - boss.ATTACK_RANGE, boss.CHASE_SPEED * dt)
+                self._step_direction(world, boss, dx, dy, step, previous_walk)
+                return
+            boss.pass_side = 0
+            if boss.attack_cooldown > 0:
+                return
+            boss.attack_elapsed = 0.0
+            return
+
+        elapsed = boss.attack_elapsed + dt
+        if boss.attack_pattern == "burst":
+            if not boss.burst_shots:
+                if sight is None or sight[2] > boss.ATTACK_RANGE + 1e-6:
+                    boss.attack_elapsed = None
+                    return
+                dx, dy, _ = sight
+                boss.angle = atan2(dy, dx)
+                if elapsed < boss.BURST_FIRE_TIMES[0]:
+                    boss.attack_elapsed = elapsed
+                    return
+                boss.burst_direction = (dx, dy)
+            elif boss.burst_direction is not None and sight is None:
+                boss.burst_direction = None
+
+            if boss.burst_direction is not None:
+                dx, dy = boss.burst_direction
+                while boss.burst_shots < len(boss.BURST_FIRE_TIMES):
+                    fire_time = boss.BURST_FIRE_TIMES[boss.burst_shots]
+                    if elapsed < fire_time:
+                        break
+                    boss.burst_shots += 1
+                    flight_time = elapsed - fire_time
+                    boss.attack_cooldown = max(0.0, boss.BURST_REATTACK_DELAY - flight_time)
+                    yield (
+                        Bullet(
+                            boss.x, boss.y, dx, dy, boss.BULLET_RANGE,
+                            boss.BURST_BULLET_DAMAGE,
+                            speed=boss.BURST_BULLET_SPEED,
+                            is_boss=True,
+                        ),
+                        flight_time,
+                        boss.BURST_SOUND,
+                    )
+                if boss.burst_shots == len(boss.BURST_FIRE_TIMES):
+                    boss.burst_direction = None
+
+            last_shot = boss.BURST_FIRE_TIMES[boss.burst_shots - 1]
+            recovery_end = last_shot + boss.BURST_FLASH_TIME + boss.BURST_RECOVERY_TIME
+            if boss.burst_direction is None and elapsed >= recovery_end:
+                boss.attack_elapsed = None
+                boss.burst_shots = 0
+                boss.attack_pattern = "spread"
+            else:
+                boss.attack_elapsed = elapsed
+            return
+
+        # Spread pattern: 5-bullet fan volley.
+        if not boss.spread_fired:
+            if sight is None or sight[2] > boss.ATTACK_RANGE + 1e-6:
+                boss.attack_elapsed = None
+                return
+            dx, dy, _ = sight
+            base_angle = atan2(dy, dx)
+            boss.angle = base_angle
+            if elapsed < boss.SPREAD_WINDUP_TIME:
+                boss.attack_elapsed = elapsed
+                return
+            boss.spread_fired = True
+            flight_time = elapsed - boss.SPREAD_WINDUP_TIME
+            boss.attack_cooldown = max(0.0, boss.SPREAD_REATTACK_DELAY - flight_time)
+            for index, offset in enumerate(boss.SPREAD_ANGLES):
+                angle = base_angle + offset
+                yield (
+                    Bullet(
+                        boss.x, boss.y, cos(angle), sin(angle), boss.BULLET_RANGE,
+                        boss.SPREAD_BULLET_DAMAGE,
+                        speed=boss.SPREAD_BULLET_SPEED,
+                        is_boss=True,
+                    ),
+                    flight_time,
+                    boss.SPREAD_SOUND if index == 0 else None,
+                )
+
+        recovery_end = boss.SPREAD_WINDUP_TIME + boss.SPREAD_FLASH_TIME + boss.SPREAD_RECOVERY_TIME
+        if elapsed >= recovery_end:
+            boss.attack_elapsed = None
+            boss.spread_fired = False
+            boss.attack_pattern = "burst"
+        else:
+            boss.attack_elapsed = elapsed
+
+    def _update_veteran(self, world: World, enemy: VeteranSoldier, dt: float,
+                        dist_field: dict[tuple[int, int], int]) -> Iterator[tuple[Bullet, float]]:
         elapsed = enemy.attack_elapsed
         if elapsed is None:
             enemy.burst_shots = 0
             enemy.burst_direction = None
 
         if not enemy.burst_shots:
-            first_shot_age = self._update_enemy(world, enemy, dt)
+            first_shot_age = self._update_enemy(world, enemy, dt, dist_field)
             if first_shot_age is None:
                 return
             sight = self._sight_to_player(world, enemy)
@@ -371,7 +511,8 @@ class EnemyCombat:
         else:
             enemy.attack_elapsed = elapsed
 
-    def _update_enemy(self, world: World, enemy: Enemy, dt: float) -> float | None:
+    def _update_enemy(self, world: World, enemy: Enemy, dt: float,
+                      dist_field: dict[tuple[int, int], int]) -> float | None:
         previous_walk = enemy.walk_distance
         enemy.walk_distance = None
         if not enemy.alive:
@@ -392,7 +533,11 @@ class EnemyCombat:
         sight = self._sight_to_player(world, enemy)
         if sight is None:
             enemy.attack_elapsed = None
-            enemy.pass_side = 0
+            target = self._pursuit_target(world, enemy, dist_field)
+            if target is None:
+                enemy.pass_side = 0
+                return None
+            self._step_toward(world, enemy, target[0], target[1], enemy.CHASE_SPEED * dt, previous_walk)
             return None
         if not enemy.has_spotted_player:
             enemy.has_spotted_player = True
@@ -402,15 +547,7 @@ class EnemyCombat:
         if distance > enemy.ATTACK_RANGE + 1e-6:
             enemy.attack_elapsed = None
             step = min(distance - enemy.ATTACK_RANGE, enemy.CHASE_SPEED * dt)
-            x, y = enemy.x, enemy.y
-            move_x, move_y = self._chase_direction(world, enemy, dx, dy, step)
-            world.move_enemy(enemy, move_x * step, move_y * step)
-            moved_x, moved_y = enemy.x - x, enemy.y - y
-            traveled = hypot(moved_x, moved_y)
-            if traveled > 1e-6:
-                enemy.angle = atan2(moved_y, moved_x)
-                cycle = enemy.WALK_FRAMES * enemy.WALK_FRAME_DISTANCE
-                enemy.walk_distance = ((previous_walk or 0.0) + traveled) % cycle
+            self._step_direction(world, enemy, dx, dy, step, previous_walk)
             return None
         enemy.pass_side = 0
         if enemy.attack_cooldown > 0:
@@ -420,6 +557,119 @@ class EnemyCombat:
             return None
 
         return self._advance_windup(enemy, elapsed, dt)
+
+    def _step_toward(self, world: World, enemy: Enemy, target_x: float, target_y: float,
+                     max_step: float, previous_walk: float | None) -> None:
+        dx, dy = target_x - enemy.x, target_y - enemy.y
+        distance = hypot(dx, dy)
+        if distance <= 1e-6:
+            return
+        dx, dy = dx / distance, dy / distance
+        self._step_direction(world, enemy, dx, dy, min(distance, max_step), previous_walk)
+
+    def _step_direction(self, world: World, enemy: Enemy, dx: float, dy: float,
+                        step: float, previous_walk: float | None) -> None:
+        x, y = enemy.x, enemy.y
+        move_x, move_y = self._chase_direction(world, enemy, dx, dy, step)
+        world.move_enemy(enemy, move_x * step, move_y * step)
+        moved_x, moved_y = enemy.x - x, enemy.y - y
+        traveled = hypot(moved_x, moved_y)
+        if traveled > 1e-6:
+            enemy.angle = atan2(moved_y, moved_x)
+            cycle = enemy.WALK_FRAMES * enemy.WALK_FRAME_DISTANCE
+            enemy.walk_distance = ((previous_walk or 0.0) + traveled) % cycle
+
+    def _distance_field(self, world: World) -> dict[tuple[int, int], int]:
+        """Compute (and cache) shortest tile distances from the player across open tiles."""
+        px, py = floor(world.player.x), floor(world.player.y)
+        door_state = tuple((pos, door.is_open) for pos, door in world.doors.items())
+        key = (id(world), world.tiles, px, py, door_state)
+        if key == self._flow_cache_key:
+            return self._flow_distances
+
+        distances: dict[tuple[int, int], int] = {}
+        if not world.blocks_tile(px, py):
+            distances[px, py] = 0
+            queue = deque([(px, py)])
+            while queue:
+                tx, ty = queue.popleft()
+                next_dist = distances[tx, ty] + 1
+                for nx, ny in ((tx - 1, ty), (tx + 1, ty), (tx, ty - 1), (tx, ty + 1)):
+                    if (nx, ny) not in distances and not world.blocks_tile(nx, ny):
+                        distances[nx, ny] = next_dist
+                        queue.append((nx, ny))
+        self._flow_cache_key = key
+        self._flow_distances = distances
+        return distances
+
+    def _pursuit_target(
+        self,
+        world: World,
+        enemy: Enemy,
+        dist_field: dict[tuple[int, int], int],
+    ) -> tuple[float, float] | None:
+        """Return the next world coordinate to walk toward to reach the player."""
+        ex, ey = floor(enemy.x), floor(enemy.y)
+        current_dist = dist_field.get((ex, ey))
+        if current_dist is None:
+            return None
+
+        player = world.player
+        dx, dy = player.x - enemy.x, player.y - enemy.y
+        distance = hypot(dx, dy)
+        if current_dist == 0 or distance <= 1e-6:
+            return player.x, player.y
+        if cast_wall(world, enemy.x, enemy.y, dx / distance, dy / distance, distance) is None:
+            return player.x, player.y
+
+        best_next = self._best_neighbor(ex, ey, current_dist, dist_field, player.x, player.y)
+        if best_next is None:
+            return None
+        nx, ny = best_next
+
+        # Smooth diagonal shortcut when the 2x2 corner is completely open.
+        next_dist = dist_field[nx, ny]
+        second = self._best_neighbor(nx, ny, next_dist, dist_field, player.x, player.y)
+        if second is not None:
+            sx, sy = second
+            if (abs(sx - ex) == 1 and abs(sy - ey) == 1
+                    and not world.blocks_tile(sx, ey) and not world.blocks_tile(ex, sy)):
+                return sx + 0.5, sy + 0.5
+
+        # Align with the lane center before stepping into a tight corner or 1-tile doorway.
+        if nx == ex:
+            if (enemy.x < ex + 0.30 and world.blocks_tile(ex - 1, ny)) or (
+                enemy.x > ex + 0.70 and world.blocks_tile(ex + 1, ny)
+            ):
+                return ex + 0.5, ey + 0.5
+        elif ny == ey:
+            if (enemy.y < ey + 0.30 and world.blocks_tile(nx, ey - 1)) or (
+                enemy.y > ey + 0.70 and world.blocks_tile(nx, ey + 1)
+            ):
+                return ex + 0.5, ey + 0.5
+
+        return nx + 0.5, ny + 0.5
+
+    @staticmethod
+    def _best_neighbor(
+        tx: int,
+        ty: int,
+        current_dist: int,
+        dist_field: dict[tuple[int, int], int],
+        player_x: float,
+        player_y: float,
+    ) -> tuple[int, int] | None:
+        best: tuple[int, int] | None = None
+        best_score: tuple[int, float] | None = None
+        for nx, ny in ((tx - 1, ty), (tx + 1, ty), (tx, ty - 1), (tx, ty + 1)):
+            nd = dist_field.get((nx, ny))
+            if nd is None or nd >= current_dist:
+                continue
+            score = (nd, hypot(player_x - (nx + 0.5), player_y - (ny + 0.5)))
+            if best_score is None or score < best_score:
+                best = (nx, ny)
+                best_score = score
+        return best
 
     @staticmethod
     def _advance_windup(enemy: Enemy, elapsed: float, dt: float) -> float | None:
@@ -479,7 +729,8 @@ class EnemyCombat:
         return dx, dy, distance
 
     def _advance(self, world: World, bullet: Bullet, dt: float, remaining: list[Bullet]) -> int:
-        distance = min(self.BULLET_SPEED * dt, bullet.range_left)
+        bullet_speed = self.BULLET_SPEED if bullet.speed is None else bullet.speed
+        distance = min(bullet_speed * dt, bullet.range_left)
         wall = cast_wall(world, bullet.x, bullet.y, bullet.dx, bullet.dy, distance)
         player = world.player
         hit = _circle_impact(bullet, player.x, player.y, PLAYER_RADIUS)

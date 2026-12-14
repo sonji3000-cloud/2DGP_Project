@@ -7,7 +7,7 @@ from unittest.mock import patch
 
 from raycast import cast_wall
 from survival import SURVIVAL_MAP, WaveDirector, WavePhase
-from world import Enemy, GuardDog, VeteranSoldier, World
+from world import Enemy, GuardDog, HitlerBoss, VeteranSoldier, World
 
 
 class SurvivalTests(unittest.TestCase):
@@ -125,13 +125,14 @@ class SurvivalTests(unittest.TestCase):
             for enemy in self.world.enemies:
                 if enemy.alive:
                     seen[self.waves.number][type(enemy)] += 1
-                    self.world.damage_enemy(enemy, 200)
+                    self.world.damage_enemy(enemy, enemy.health)
         else:
             self.fail('Did not complete all seven waves')
 
         self.assertEqual(
-            [(c[Enemy], c[GuardDog], c[VeteranSoldier]) for c in seen.values()],
-            [(4, 0, 0), (5, 1, 0), (5, 2, 1), (6, 2, 2), (6, 3, 2), (7, 2, 3), (7, 4, 3)],
+            [(c[Enemy], c[GuardDog], c[VeteranSoldier], c[HitlerBoss]) for c in seen.values()],
+            [(4, 0, 0, 0), (5, 1, 0, 0), (5, 2, 1, 0), (6, 2, 2, 0),
+             (6, 3, 2, 0), (7, 2, 3, 0), (4, 2, 2, 1)],
         )
         self.assertEqual((self.waves.number, self.waves.remaining), (7, 0))
         self.waves.update(30.0)
