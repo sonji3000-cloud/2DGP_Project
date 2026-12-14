@@ -7,17 +7,19 @@ from dataclasses import dataclass, field
 import json
 from math import hypot, isfinite, pi
 from pathlib import Path
+import sys
 from typing import Any, Literal
 
 from combat import EnemyCombat
 from raycast import cast_wall
-from survival import SPAWN_TILES, SURVIVAL_MAP, Wave, WaveDirector, build_wave
+from survival import BOSS_SPAWN_TILE, SPAWN_TILES, SURVIVAL_MAP, Wave, WaveDirector, build_wave
 from world import ENEMY_RADIUS, World
 
 
-PROJECT_DIR = Path(__file__).resolve().parent
+PROJECT_DIR = Path(getattr(sys, "_MEIPASS", Path(__file__).resolve().parent))
 MAPS_DIR = PROJECT_DIR / "maps"
 DEFAULT_MAP_PATH = MAPS_DIR / "survival.json"
+BOSS_MAP_PATH = MAPS_DIR / "adolf_survival.json"
 MAP_VERSION = 1
 
 WALL_TILE = "#"
@@ -52,10 +54,11 @@ class WaveSpec:
     interval: float = 3.0
     max_alive: int = 4
     reward_key: str | None = None
+    bosses: int = 0
 
     @property
     def total_enemies(self) -> int:
-        return self.soldiers + self.dogs + self.veterans
+        return self.soldiers + self.dogs + self.veterans + self.bosses
 
     def to_wave(self) -> Wave:
         return build_wave(
@@ -65,6 +68,7 @@ class WaveSpec:
             self.interval,
             self.max_alive,
             reward_key=self.reward_key,
+            bosses=self.bosses,
         )
 
     def to_dict(self) -> dict[str, Any]:
@@ -72,6 +76,7 @@ class WaveSpec:
             "soldiers": self.soldiers,
             "dogs": self.dogs,
             "veterans": self.veterans,
+            "bosses": self.bosses,
             "interval": round(self.interval, 3),
             "max_alive": self.max_alive,
             "reward_key": self.reward_key,
@@ -91,6 +96,7 @@ class WaveSpec:
         soldiers = _parse_int("soldiers", 0)
         dogs = _parse_int("dogs", 0)
         veterans = _parse_int("veterans", 0)
+        bosses = _parse_int("bosses", 0)
         max_alive = _parse_int("max_alive", 1)
 
         raw_interval = raw.get("interval", 2.0)
@@ -111,6 +117,7 @@ class WaveSpec:
             interval=interval,
             max_alive=max_alive,
             reward_key=reward_key,
+            bosses=bosses,
         )
 
 
@@ -123,7 +130,7 @@ def default_waves() -> tuple[WaveSpec, ...]:
         WaveSpec(6, 2, 2, 2.0, 8, None),
         WaveSpec(6, 3, 2, 1.9, 8, None),
         WaveSpec(7, 2, 3, 1.8, 9, None),
-        WaveSpec(7, 4, 3, 1.7, 10, "exit"),
+        WaveSpec(4, 2, 2, 1.7, 10, "exit", bosses=1),
     )
 
 
@@ -154,6 +161,7 @@ class MapData:
     spawn_tiles: tuple[tuple[int, int], ...]
     version: int = MAP_VERSION
     waves: tuple[WaveSpec, ...] = field(default_factory=default_waves)
+    boss_spawn: tuple[int, int] | None = None
 
     @property
     def width(self) -> int:
@@ -185,6 +193,7 @@ class MapData:
                 "facing": self.player_start.facing,
             },
             "spawn_tiles": [[x, y] for x, y in self.spawn_tiles],
+            "boss_spawn": [self.boss_spawn[0], self.boss_spawn[1]] if self.boss_spawn is not None else None,
             "waves": [wave.to_dict() for wave in self.waves],
         }
 
@@ -228,6 +237,13 @@ class MapData:
         else:
             waves = default_waves()
 
+        raw_boss_spawn = raw.get("boss_spawn", None)
+        boss_spawn = (
+            _parse_coord(raw_boss_spawn, "boss_spawn")
+            if raw_boss_spawn is not None
+            else None
+        )
+
         # JSON lists rows top-to-bottom; game tiles store y=0 at the bottom.
         game_tiles = tuple(reversed(raw_tiles))
         return cls(
@@ -236,6 +252,7 @@ class MapData:
             spawn_tiles=spawn_tiles,
             version=version,
             waves=waves,
+            boss_spawn=boss_spawn,
         )
 
 
@@ -311,6 +328,34 @@ def default_survival_map() -> MapData:
         player_start=PlayerStart(tile=(2, 4), facing="E"),
         spawn_tiles=SPAWN_TILES,
         version=MAP_VERSION,
+        boss_spawn=BOSS_SPAWN_TILE,
+    )
+
+
+def boss_only_map() -> MapData:
+    """Build a dedicated Boss-Only arena map with immediate weapon/supply pickups."""
+    rows_top_down = (
+        "###############",
+        "#.............#",
+        "#..#...M...#..#",
+        "#..#.......#..#",
+        "#.............#",
+        "#.....###.....#",
+        "#.............#",
+        "#..A.......P..#",
+        "#..#..H.S..#..#",
+        "#..#.......#..#",
+        "##....M.......#",
+        "#>X...........#",
+        "###############",
+    )
+    return MapData(
+        tiles=tuple(reversed(rows_top_down)),
+        player_start=PlayerStart(tile=(7, 3), facing="N"),
+        spawn_tiles=((4, 6), (10, 6), (7, 9), (2, 8), (12, 8), (2, 10), (12, 10)),
+        version=MAP_VERSION,
+        waves=(WaveSpec(soldiers=0, dogs=0, veterans=0, interval=1.5, max_alive=2, reward_key="exit", bosses=1),),
+        boss_spawn=(7, 7),
     )
 
 
@@ -555,6 +600,29 @@ def validate_map(map_data: MapData) -> ValidationReport:
                 tuple(bad_floor_spawns),
             ))
 
+    if map_data.boss_spawn is not None:
+        bx, by = map_data.boss_spawn
+        if not map_data.in_bounds(bx, by):
+            issues.append(ValidationIssue(
+                "format",
+                "boss_spawn_out_of_bounds",
+                f"보스 등장 지점 ({bx}, {by})이 맵 범위를 벗어났습니다.",
+            ))
+        elif (bx, by) == map_data.player_start.tile:
+            issues.append(ValidationIssue(
+                "format",
+                "boss_spawn_on_start",
+                "보스 등장 지점은 플레이어 시작점과 겹칠 수 없습니다.",
+                ((bx, by),),
+            ))
+        elif map_data.tile_at(bx, by) not in (WALL_TILE, FLOOR_TILE):
+            issues.append(ValidationIssue(
+                "format",
+                "boss_spawn_invalid_tile",
+                "보스 등장 지점은 벽('#') 또는 일반 바닥('.') 위에 놓아야 합니다.",
+                ((bx, by),),
+            ))
+
     if not map_data.waves:
         issues.append(ValidationIssue(
             "format",
@@ -563,7 +631,7 @@ def validate_map(map_data: MapData) -> ValidationReport:
         ))
     else:
         for index, wave in enumerate(map_data.waves, start=1):
-            if wave.soldiers < 0 or wave.dogs < 0 or wave.veterans < 0:
+            if wave.soldiers < 0 or wave.dogs < 0 or wave.veterans < 0 or wave.bosses < 0:
                 issues.append(ValidationIssue(
                     "format",
                     "negative_enemy_count",
@@ -703,6 +771,44 @@ def validate_map(map_data: MapData) -> ValidationReport:
             f"출구 문('X')을 제외한 문을 모두 열어도 닿지 않는 구역에 등장 후보가 {len(unreachable_spawns)}곳 있습니다.",
             unreachable_spawns,
         ))
+
+    if map_data.boss_spawn is not None:
+        bx, by = map_data.boss_spawn
+        if map_data.tile_at(bx, by) == WALL_TILE:
+            neighbors = ((bx - 1, by), (bx + 1, by), (bx, by - 1), (bx, by + 1))
+            if not any(n in region_before_exit for n in neighbors):
+                issues.append(ValidationIssue(
+                    "warning",
+                    "boss_spawn_isolated",
+                    "보스 벽 돌파 지점이 플레이어가 도달 가능한 구역과 맞닿아 있지 않습니다.",
+                    ((bx, by),),
+                ))
+            if exits:
+                breached_rows = list(map_data.tiles)
+                breached_rows[by] = breached_rows[by][:bx] + FLOOR_TILE + breached_rows[by][bx + 1:]
+                breached_map = MapData(
+                    tiles=tuple(breached_rows),
+                    player_start=map_data.player_start,
+                    spawn_tiles=map_data.spawn_tiles,
+                    version=map_data.version,
+                    waves=map_data.waves,
+                    boss_spawn=None,
+                )
+                breached_before_exit = reachable_tiles(breached_map, start, {"brass", "rifle"})
+                if any(t in breached_before_exit for t in exits):
+                    issues.append(ValidationIssue(
+                        "rule",
+                        "boss_breach_leaks_exit",
+                        "보스가 벽을 뚫고 나올 때 출구 문('X') 없이 탈출 칸('>')이 열립니다.",
+                        ((bx, by),),
+                    ))
+        elif (bx, by) not in region_before_exit:
+            issues.append(ValidationIssue(
+                "warning",
+                "boss_spawn_unreachable",
+                "보스 등장 지점이 플레이어가 도달할 수 없는 구역에 있습니다.",
+                ((bx, by),),
+            ))
 
     return ValidationReport(
         issues=tuple(issues),

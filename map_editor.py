@@ -25,6 +25,7 @@ from map_data import (
     MAPS_DIR,
     PROJECT_DIR,
     VALID_TILES,
+    WALL_TILE,
     MapData,
     MapFormatError,
     PlayerStart,
@@ -160,29 +161,43 @@ class MapEditor:
                 coord for coord in self.map_data.spawn_tiles
                 if coord not in removed_spawns
             )
+            boss_spawn = self.map_data.boss_spawn
+            if boss_spawn is not None:
+                bx, by = boss_spawn
+                if rows[by][bx] not in (WALL_TILE, FLOOR_TILE):
+                    boss_spawn = None
             new_map = replace(
                 self.map_data,
                 tiles=tuple("".join(row) for row in rows),
                 spawn_tiles=spawns,
+                boss_spawn=boss_spawn,
             )
             return self._commit(new_map)
 
     def erase_tiles(self, coords: list[tuple[int, int]]) -> bool:
-        """Right-click eraser: reset non-floor tiles to floor, or remove spawn on floor."""
+        """Right-click eraser: reset non-floor tiles to floor, or remove spawn/boss spawn on floor."""
         with self._lock:
             rows = [list(row) for row in self.map_data.tiles]
             spawn_set = set(self.map_data.spawn_tiles)
             removed_spawns: set[tuple[int, int]] = set()
+            boss_spawn = self.map_data.boss_spawn
             changed = False
 
             for x, y in coords:
                 if not self.map_data.in_bounds(x, y):
                     continue
-                if rows[y][x] != FLOOR_TILE:
+                is_border = x in (0, self.map_data.width - 1) or y in (0, self.map_data.height - 1)
+                if boss_spawn == (x, y) and is_border:
+                    boss_spawn = None
+                    changed = True
+                elif rows[y][x] != FLOOR_TILE:
                     rows[y][x] = FLOOR_TILE
                     changed = True
                 elif (x, y) in spawn_set:
                     removed_spawns.add((x, y))
+                    changed = True
+                elif boss_spawn == (x, y):
+                    boss_spawn = None
                     changed = True
 
             if not changed:
@@ -193,6 +208,7 @@ class MapEditor:
                 self.map_data,
                 tiles=tuple("".join(row) for row in rows),
                 spawn_tiles=spawns,
+                boss_spawn=boss_spawn,
             )
             return self._commit(new_map)
 
@@ -213,10 +229,12 @@ class MapEditor:
                 raise ValueError("플레이어 시작점은 일반 바닥('.') 위에 놓아야 합니다.")
 
             spawns = tuple(c for c in self.map_data.spawn_tiles if c != (x, y))
+            boss_spawn = None if self.map_data.boss_spawn == (x, y) else self.map_data.boss_spawn
             new_map = replace(
                 self.map_data,
                 player_start=PlayerStart(tile=(x, y), facing=self.map_data.player_start.facing),
                 spawn_tiles=spawns,
+                boss_spawn=boss_spawn,
             )
             return self._commit(new_map)
 
@@ -243,6 +261,22 @@ class MapEditor:
                     raise ValueError("적 등장 지점은 플레이어 시작점과 겹칠 수 없습니다.")
                 spawns = (*self.map_data.spawn_tiles, (x, y))
             new_map = replace(self.map_data, spawn_tiles=spawns)
+            return self._commit(new_map)
+
+    def set_boss_spawn(self, x: int, y: int) -> bool:
+        """Place, move, or toggle off the dedicated boss spawn (any wall '#' or floor '.')."""
+        with self._lock:
+            if not self.map_data.in_bounds(x, y):
+                raise ValueError("맵 범위 밖 좌표입니다.")
+            if self.map_data.boss_spawn == (x, y):
+                new_map = replace(self.map_data, boss_spawn=None)
+                return self._commit(new_map)
+            if (x, y) == self.map_data.player_start.tile:
+                raise ValueError("보스 등장 지점은 플레이어 시작점과 겹칠 수 없습니다.")
+            if self.map_data.tile_at(x, y) not in (WALL_TILE, FLOOR_TILE):
+                raise ValueError("보스 등장 지점은 벽('#') 또는 일반 바닥('.') 위에 놓아야 합니다.")
+            spawns = tuple(c for c in self.map_data.spawn_tiles if c != (x, y))
+            new_map = replace(self.map_data, boss_spawn=(x, y), spawn_tiles=spawns)
             return self._commit(new_map)
 
     def set_waves(self, raw_waves: list[dict[str, Any]]) -> bool:
@@ -471,6 +505,11 @@ def make_handler(editor: MapEditor) -> type[BaseHTTPRequestHandler]:
 
                 if parsed.path == "/api/toggle_spawn":
                     editor.toggle_spawn(int(body["x"]), int(body["y"]))
+                    self._send_json(editor.state_dict())
+                    return
+
+                if parsed.path == "/api/boss_spawn":
+                    editor.set_boss_spawn(int(body["x"]), int(body["y"]))
                     self._send_json(editor.state_dict())
                     return
 

@@ -27,17 +27,24 @@ from world import World
 
 class MapDataAndValidationTests(unittest.TestCase):
     def test_default_json_matches_builtin_survival_map_and_passes_cleanly(self):
-        loaded = load_map(DEFAULT_MAP_PATH)
-        self.assertEqual(loaded, default_survival_map())
-        self.assertEqual(loaded.tiles, SURVIVAL_MAP)
-        self.assertEqual(loaded.spawn_tiles, SPAWN_TILES)
-        self.assertEqual(loaded.player_start, PlayerStart((2, 4), "E"))
+        builtin = default_survival_map()
+        with tempfile.TemporaryDirectory() as tmp:
+            roundtrip_path = save_map(builtin, Path(tmp) / "builtin.json")
+            reloaded = load_map(roundtrip_path)
+        self.assertEqual(reloaded, builtin)
+        self.assertEqual(reloaded.tiles, SURVIVAL_MAP)
+        self.assertEqual(reloaded.spawn_tiles, SPAWN_TILES)
+        self.assertEqual(reloaded.player_start, PlayerStart((2, 4), "E"))
 
-        report = validate_map(loaded)
+        report = validate_map(reloaded)
         self.assertTrue(report.can_save)
         self.assertTrue(report.can_play)
         self.assertEqual(report.issues, ())
         self.assertEqual(report.dead_spots, ())
+
+        # Live maps/survival.json (may be customized in editor) must always parse cleanly.
+        live = load_map(DEFAULT_MAP_PATH)
+        self.assertTrue(validate_map(live).can_save)
 
     def test_world_from_map_applies_facing_and_parses_supply_tiles(self):
         rows_top_down = [
@@ -59,8 +66,7 @@ class MapDataAndValidationTests(unittest.TestCase):
         self.assertEqual([(p.x, p.y) for p in world.ammo_pickups], [(3.5, 2.5)])
 
     def test_wave_director_uses_injected_spawn_tiles_and_custom_waves(self):
-        loaded = load_map(DEFAULT_MAP_PATH)
-        world = World.from_map(loaded)
+        world = World.from_map(default_survival_map())
         custom_spawns = ((8, 4),)
         custom_waves = (
             WaveSpec(soldiers=1, dogs=1, veterans=0, interval=1.0, max_alive=2, reward_key="exit").to_wave(),
@@ -233,8 +239,15 @@ class MapDataAndValidationTests(unittest.TestCase):
 
 
 class MapEditorSessionTests(unittest.TestCase):
-    def test_stroke_paint_eraser_undo_redo_and_start_facing_cycle(self):
+    @staticmethod
+    def _make_builtin_editor() -> MapEditor:
         editor = MapEditor(DEFAULT_MAP_PATH)
+        editor.map_data = default_survival_map()
+        editor.dirty = False
+        return editor
+
+    def test_stroke_paint_eraser_undo_redo_and_start_facing_cycle(self):
+        editor = self._make_builtin_editor()
         original = editor.map_data
 
         # Multi-tile stroke commits as one undo step
@@ -267,7 +280,7 @@ class MapEditorSessionTests(unittest.TestCase):
         self.assertEqual(editor.map_data.spawn_tiles[-1], (8, 4))
 
     def test_draft_save_flow_and_playtest_guard(self):
-        editor = MapEditor(DEFAULT_MAP_PATH)
+        editor = self._make_builtin_editor()
         # Break exit lock rule by opening bypass hole above exit '>' at (1, 2)
         editor.apply_tile_changes([(1, 2, ".")])
 
@@ -304,7 +317,7 @@ class MapEditorSessionTests(unittest.TestCase):
             self.assertIn("--map", cmd)
 
     def test_http_handler_round_trip(self):
-        editor = MapEditor(DEFAULT_MAP_PATH)
+        editor = self._make_builtin_editor()
         handler_cls = make_handler(editor)
 
         class _FakeSocket:
@@ -379,6 +392,60 @@ class MapEditorSessionTests(unittest.TestCase):
         self.assertEqual(status, 200)
         after_paint = json.loads(after_paint_bytes.decode("utf-8"))
         self.assertEqual(len(after_paint["map"]["waves"]), 2)
+
+        # Move boss_spawn to an outer border wall (allowed!), reject door tile, then toggle off
+        status, boss_bytes = call("POST", "/api/boss_spawn", {"x": 5, "y": 14})
+        self.assertEqual(status, 200)
+        boss_state = json.loads(boss_bytes.decode("utf-8"))
+        self.assertEqual(boss_state["map"]["boss_spawn"], [5, 14])
+        self.assertTrue(boss_state["validation"]["can_play"])
+
+        # Door 'D' is at (10, 4) -> rejected
+        status, door_err = call("POST", "/api/boss_spawn", {"x": 10, "y": 4})
+        self.assertEqual(status, 400)
+        self.assertIn("error", json.loads(door_err.decode("utf-8")))
+
+        status, cleared_bytes = call("POST", "/api/boss_spawn", {"x": 5, "y": 14})
+        self.assertEqual(status, 200)
+        self.assertIsNone(json.loads(cleared_bytes.decode("utf-8"))["map"]["boss_spawn"])
+
+    def test_boss_spawn_validation_allows_border_wall_and_blocks_door_or_exit_leak(self):
+        base = default_survival_map()
+        self.assertEqual(base.boss_spawn, (7, 8))
+
+        # Outer border wall adjacent to playable hall is fully valid
+        on_border = MapData(
+            tiles=base.tiles,
+            player_start=base.player_start,
+            spawn_tiles=base.spawn_tiles,
+            boss_spawn=(5, 14),
+        )
+        r_border = validate_map(on_border)
+        self.assertTrue(r_border.can_save)
+        self.assertTrue(r_border.can_play, [i.message for i in r_border.issues])
+
+        # Door tile cannot be boss_spawn
+        on_door = MapData(
+            tiles=base.tiles,
+            player_start=base.player_start,
+            spawn_tiles=base.spawn_tiles,
+            boss_spawn=(10, 4),
+        )
+        r_door = validate_map(on_door)
+        self.assertFalse(r_door.can_save)
+        self.assertIn("boss_spawn_invalid_tile", {i.code for i in r_door.format_errors})
+
+        # Wall directly above exit '>' is at (1, 2); breaching it leaks exit without opening 'X'
+        leaks_exit = MapData(
+            tiles=base.tiles,
+            player_start=base.player_start,
+            spawn_tiles=base.spawn_tiles,
+            boss_spawn=(1, 2),
+        )
+        r_leak = validate_map(leaks_exit)
+        self.assertTrue(r_leak.can_save)
+        self.assertFalse(r_leak.can_play)
+        self.assertIn("boss_breach_leaks_exit", {i.code for i in r_leak.rule_errors})
 
 
 if __name__ == "__main__":

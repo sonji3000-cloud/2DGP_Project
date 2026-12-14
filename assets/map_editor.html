@@ -586,6 +586,7 @@
           <span>격자 크기</span><span id="sumSize" class="val">-</span>
           <span>라운드</span><span id="sumWaves" class="val">-</span>
           <span>적 등장 후보</span><span id="sumSpawns" class="val">-</span>
+          <span>보스 등장</span><span id="sumBossSpawn" class="val">-</span>
           <span>시작 구역 사각지대</span><span id="sumDead" class="val">-</span>
           <span>저장 가능</span><span id="sumSave" class="val">-</span>
           <span>플레이 가능</span><span id="sumPlay" class="val">-</span>
@@ -655,6 +656,7 @@
               <th>일반병</th>
               <th>군견</th>
               <th>베테랑</th>
+              <th>보스</th>
               <th>등장 간격(초)</th>
               <th>동시 상한</th>
               <th>완료 보상 열쇠</th>
@@ -692,6 +694,7 @@
       { id: "P", kind: "tile", label: "권총 탄약", key: "-", bg: "#4d6134", fg: "#ebbc47", symbol: "P" },
       { id: "START", kind: "start", label: "플레이어 시작점", key: "Q", bg: "#285869", fg: "#aef0ff", symbol: "▶", full: true },
       { id: "SPAWN", kind: "spawn", label: "적 등장 지점 (토글)", key: "E", bg: "#6b2f54", fg: "#ffbae4", symbol: "★", full: true },
+      { id: "BOSS_SPAWN", kind: "boss_spawn", label: "보스 등장 (벽 돌파)", key: "B", bg: "#8c2323", fg: "#ffd478", symbol: "B", full: true },
     ];
 
     const TILE_NAMES = {
@@ -850,11 +853,21 @@
 
       const v = st.validation;
       const waves = st.map.waves || [];
-      const totalEnemies = waves.reduce((sum, w) => sum + w.soldiers + w.dogs + w.veterans, 0);
+      const totalEnemies = waves.reduce((sum, w) => sum + w.soldiers + w.dogs + w.veterans + (w.bosses || 0), 0);
       document.getElementById("btnWaves").textContent = `라운드 설정 (${waves.length})`;
       document.getElementById("sumSize").textContent = `${st.width} × ${st.height}`;
       document.getElementById("sumWaves").textContent = `${waves.length}R · ${totalEnemies}명`;
       document.getElementById("sumSpawns").textContent = `${st.map.spawn_tiles.length}곳`;
+      const bossSpawnEl = document.getElementById("sumBossSpawn");
+      if (st.map.boss_spawn) {
+        const [bx, by] = st.map.boss_spawn;
+        const bTile = st.map.tiles[st.height - 1 - by]?.[bx];
+        bossSpawnEl.textContent = `(${bx}, ${by}) ${bTile === "#" ? "벽 돌파" : "바닥"}`;
+        bossSpawnEl.style.color = bTile === "#" ? "#ff8b6b" : "var(--brass)";
+      } else {
+        bossSpawnEl.textContent = "미지정";
+        bossSpawnEl.style.color = "var(--muted)";
+      }
       const deadEl = document.getElementById("sumDead");
       deadEl.textContent = `${v.dead_spots.length}칸`;
       deadEl.style.color = v.dead_spots.length > 0 ? "var(--warn)" : "var(--exit)";
@@ -1112,6 +1125,52 @@
         ctx.fillText(String(idx + 1), cx, cy + 0.5);
       });
 
+      // Boss spawn marker (wall breach or dedicated floor spawn)
+      if (st.map.boss_spawn) {
+        const [bx, by] = st.map.boss_spawn;
+        if (bx >= 0 && bx < st.width && by >= 0 && by < st.height) {
+          const { px, py } = tileToPixel(bx, by);
+          const cx = px + s / 2;
+          const cy = py + s / 2;
+          const isWall = effectiveTile(bx, by) === "#";
+          if (isWall) {
+            ctx.save();
+            ctx.fillStyle = "rgba(214, 58, 48, 0.34)";
+            ctx.fillRect(px + 1, py + 1, s - 2, s - 2);
+            ctx.strokeStyle = "#ff9d47";
+            ctx.lineWidth = 2;
+            ctx.setLineDash([4, 2]);
+            ctx.strokeRect(px + 2, py + 2, s - 4, s - 4);
+            ctx.setLineDash([]);
+            // Jagged crack hint across the wall
+            ctx.strokeStyle = "rgba(255, 214, 102, 0.9)";
+            ctx.lineWidth = 1.5;
+            ctx.beginPath();
+            ctx.moveTo(px + 4, py + 4);
+            ctx.lineTo(cx, cy);
+            ctx.lineTo(px + s - 4, py + s - 4);
+            ctx.moveTo(cx, cy);
+            ctx.lineTo(px + s - 5, py + 6);
+            ctx.stroke();
+            ctx.restore();
+          }
+          const r = Math.max(9, Math.floor(s * 0.36));
+          ctx.beginPath();
+          ctx.arc(cx, cy, r, 0, Math.PI * 2);
+          ctx.fillStyle = "#9c2222";
+          ctx.fill();
+          ctx.lineWidth = 2;
+          ctx.strokeStyle = "#ffd478";
+          ctx.stroke();
+
+          ctx.fillStyle = "#ffeec2";
+          ctx.font = `bold ${Math.max(10, Math.floor(s * 0.38))}px Consolas, monospace`;
+          ctx.textAlign = "center";
+          ctx.textBaseline = "middle";
+          ctx.fillText("B", cx, cy + 0.5);
+        }
+      }
+
       // Player start marker + facing arrow
       const [psx, psy] = st.map.player_start.tile;
       if (psx >= 0 && psx < st.width && psy >= 0 && psy < st.height) {
@@ -1208,9 +1267,15 @@
       const { x, y } = appState.hoverTile;
       const ch = effectiveTile(x, y);
       const isStart = appState.data.map.player_start.tile[0] === x && appState.data.map.player_start.tile[1] === y;
+      const isBossSpawn = Boolean(
+        appState.data.map.boss_spawn &&
+        appState.data.map.boss_spawn[0] === x &&
+        appState.data.map.boss_spawn[1] === y
+      );
       const spawnIdx = appState.data.map.spawn_tiles.findIndex(([sx, sy]) => sx === x && sy === y);
       const extras = [];
       if (isStart) extras.push(`시작점(${appState.data.map.player_start.facing})`);
+      if (isBossSpawn) extras.push(ch === "#" ? "보스 등장 (벽 돌파)" : "보스 등장 (바닥)");
       if (spawnIdx >= 0) extras.push(`등장 후보 #${spawnIdx + 1}`);
       coordEl.textContent = `좌표: (${x}, ${y})`;
       tileEl.textContent = `칸: '${ch}' ${TILE_NAMES[ch] || ""}${extras.length ? " · " + extras.join(", ") : ""}`;
@@ -1292,6 +1357,16 @@
       if (tool.kind === "spawn") {
         try {
           const st = await api("/api/toggle_spawn", { method: "POST", body: JSON.stringify(tile) });
+          applyState(st);
+        } catch (err) {
+          showToast(err.message, "error");
+        }
+        return;
+      }
+
+      if (tool.kind === "boss_spawn") {
+        try {
+          const st = await api("/api/boss_spawn", { method: "POST", body: JSON.stringify(tile) });
           applyState(st);
         } catch (err) {
           showToast(err.message, "error");
@@ -1513,15 +1588,16 @@
       tbody.innerHTML = "";
       const list = appState.editingWaves;
 
-      let totalSoldiers = 0, totalDogs = 0, totalVeterans = 0;
+      let totalSoldiers = 0, totalDogs = 0, totalVeterans = 0, totalBosses = 0;
       list.forEach(w => {
         totalSoldiers += Number(w.soldiers) || 0;
         totalDogs += Number(w.dogs) || 0;
         totalVeterans += Number(w.veterans) || 0;
+        totalBosses += Number(w.bosses) || 0;
       });
-      const totalAll = totalSoldiers + totalDogs + totalVeterans;
+      const totalAll = totalSoldiers + totalDogs + totalVeterans + totalBosses;
       document.getElementById("waveSummary").textContent =
-        `총 ${list.length}라운드 · 일반병 ${totalSoldiers} / 군견 ${totalDogs} / 베테랑 ${totalVeterans} (합계 ${totalAll}명)`;
+        `총 ${list.length}라운드 · 일반병 ${totalSoldiers} / 군견 ${totalDogs} / 베테랑 ${totalVeterans} / 보스 ${totalBosses} (합계 ${totalAll}명)`;
 
       list.forEach((wave, idx) => {
         const tr = document.createElement("tr");
@@ -1535,6 +1611,7 @@
           <td><input type="number" min="0" step="1" data-field="soldiers" value="${wave.soldiers}" /></td>
           <td><input type="number" min="0" step="1" data-field="dogs" value="${wave.dogs}" /></td>
           <td><input type="number" min="0" step="1" data-field="veterans" value="${wave.veterans}" /></td>
+          <td><input type="number" min="0" step="1" data-field="bosses" value="${wave.bosses || 0}" /></td>
           <td><input type="number" min="0.1" step="0.1" data-field="interval" value="${wave.interval}" /></td>
           <td><input type="number" min="1" step="1" data-field="max_alive" value="${wave.max_alive}" /></td>
           <td><select data-field="reward_key">${rewardSelect}</select></td>
@@ -1585,19 +1662,20 @@
 
     function updateWaveSummaryOnly() {
       const list = appState.editingWaves;
-      let s = 0, d = 0, v = 0;
+      let s = 0, d = 0, v = 0, b = 0;
       for (const w of list) {
         s += Math.max(0, Number(w.soldiers) || 0);
         d += Math.max(0, Number(w.dogs) || 0);
         v += Math.max(0, Number(w.veterans) || 0);
+        b += Math.max(0, Number(w.bosses) || 0);
       }
       document.getElementById("waveSummary").textContent =
-        `총 ${list.length}라운드 · 일반병 ${s} / 군견 ${d} / 베테랑 ${v} (합계 ${s + d + v}명)`;
+        `총 ${list.length}라운드 · 일반병 ${s} / 군견 ${d} / 베테랑 ${v} / 보스 ${b} (합계 ${s + d + v + b}명)`;
     }
 
     function openWavesModal() {
       if (!appState.data) return;
-      appState.editingWaves = (appState.data.map.waves || []).map(w => ({ ...w }));
+      appState.editingWaves = (appState.data.map.waves || []).map(w => ({ bosses: 0, ...w }));
       renderWavesModal();
       document.getElementById("wavesModal").classList.add("open");
     }
@@ -1617,12 +1695,13 @@
 
     document.getElementById("btnAddWave").addEventListener("click", () => {
       const prev = appState.editingWaves[appState.editingWaves.length - 1] || {
-        soldiers: 4, dogs: 0, veterans: 0, interval: 2.5, max_alive: 4, reward_key: null,
+        soldiers: 4, dogs: 0, veterans: 0, bosses: 0, interval: 2.5, max_alive: 4, reward_key: null,
       };
       appState.editingWaves.push({
         soldiers: Math.max(1, Number(prev.soldiers) || 4),
         dogs: Math.max(0, Number(prev.dogs) || 0),
         veterans: Math.max(0, Number(prev.veterans) || 0),
+        bosses: 0,
         interval: Math.max(0.5, Number(((Number(prev.interval) || 2.0) - 0.1).toFixed(1))),
         max_alive: Math.max(1, Number(prev.max_alive) || 4),
         reward_key: null,
@@ -1632,7 +1711,7 @@
 
     document.getElementById("btnResetWaves").addEventListener("click", () => {
       if (!appState.data?.default_waves) return;
-      appState.editingWaves = appState.data.default_waves.map(w => ({ ...w }));
+      appState.editingWaves = appState.data.default_waves.map(w => ({ bosses: 0, ...w }));
       renderWavesModal();
     });
 
@@ -1645,6 +1724,7 @@
         soldiers: Number.isFinite(w.soldiers) ? w.soldiers : 0,
         dogs: Number.isFinite(w.dogs) ? w.dogs : 0,
         veterans: Number.isFinite(w.veterans) ? w.veterans : 0,
+        bosses: Number.isFinite(w.bosses) ? w.bosses : 0,
         interval: Number.isFinite(w.interval) ? w.interval : 2.0,
         max_alive: Number.isFinite(w.max_alive) ? w.max_alive : 1,
         reward_key: w.reward_key || null,
