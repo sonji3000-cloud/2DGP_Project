@@ -16,3 +16,11 @@ Dog Growl by bonebrah, OpenGameArt
 Source: https://opengameart.org/content/dog-growl
 License: CC0 1.0 (https://creativecommons.org/publicdomain/zero/1.0/)
 Changes: trimmed the recording, adjusted filtering and levels, layered a synthesized snap, and converted to PCM WAV.
+
+gameplay_theme.mp3
+Get Them Before They Get You by Bobby Prince, Wolfenstein 3D
+Source: user-supplied MP3, used with permission as confirmed by the user.
+
+boss_hitler_spotted.wav
+Synthesized voice line ("Die, American!") generated locally with Windows OneCore TTS (Microsoft Mark)
+Changes: trimmed silence, deepened pitch/formants, applied overdrive/bandpass shout shaping and short hall reflections, normalized to 44.1 kHz 16-bit mono PCM WAV.
